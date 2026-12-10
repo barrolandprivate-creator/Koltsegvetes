@@ -2,7 +2,7 @@
  * Offline-first: minden adat a telefonon (IndexedDB), a Google Sheet szinkron a háttérben fut.
  */
 'use strict';
-const APP_VERZIO = '1.0.0';
+const APP_VERZIO = '1.0.1';
 const LAPOK = ['Szamlak', 'Kategoriak', 'Tetelek', 'Ismetlodo'];
 const ALAP_ARFOLYAM = { HUF: 1, EUR: 369.6, USD: 339.3 };
 const CEL_MIN = 100000, CEL_MAX = 150000;
@@ -484,20 +484,28 @@ function nezetRiportok() {
   const c = szamit(), forras = UI.riportRejtett ? c.haviR : c.havi;
   const sorok = [];
   let tb = 0, tk = 0;
-  for (let i = 11; i >= 0; i--) {
+  for (let i = 12; i >= 0; i--) {
     const m = honapKulcs(-i), h = forras[m] || { be: 0, ki: 0 };
     tb += h.be; tk += h.ki;
     const [y, mm] = m.split('-').map(Number);
-    sorok.push(`<tr><th scope="row" style="font-weight:500">${y !== new Date().getFullYear() ? String(y).slice(2) + '. ' : ''}${HONAP[mm - 1]}${i === 0 ? '*' : ''}</th><td class="pos">${szam(h.be, true)}</td><td class="neg">${szam(-h.ki, true)}</td><td class="${h.be - h.ki >= 0 ? 'pos' : 'neg'}" style="font-weight:600">${szam(h.be - h.ki, true)}</td></tr>`);
+    sorok.push(`<tr><th scope="row" style="font-weight:500">${y !== new Date().getFullYear() ? String(y).slice(2) + '. ' : ''}${HONAP[mm - 1]}${i === 0 ? '*' : ''}</th><td class="pos">${szam(h.be)}</td><td class="neg">${szam(h.ki)}</td><td class="${h.be - h.ki >= 0 ? 'pos' : 'neg'}" style="font-weight:600">${szam(h.be - h.ki, true)}</td></tr>`);
   }
+  // tavaly ugyaneddig: az aktuális hónap 1-jétől a mai napig, egy évvel korábban
+  const ma = new Date(), nap = ma.getDate(), lyM = `${ma.getFullYear() - 1}-${pad(ma.getMonth() + 1)}`;
+  const ly = { be: 0, ki: 0 };
+  c.tetelek.forEach((t) => {
+    if (t.tipus === 'at' || (t.rejtett && !UI.riportRejtett)) return;
+    if (t.datum.slice(0, 7) === lyM && Number(t.datum.slice(8, 10)) <= nap) ly[t.tipus] += tetelHuf(t);
+  });
+  sorok.push(`<tr class="ly"><th scope="row" style="font-weight:500">tavaly 1–${nap}.</th><td class="pos">${szam(ly.be)}</td><td class="neg">${szam(ly.ki)}</td><td class="${ly.be - ly.ki >= 0 ? 'pos' : 'neg'}" style="font-weight:600">${szam(ly.be - ly.ki, true)}</td></tr>`);
   return `<div class="screen">
     <div class="hdr"><h1>Riportok</h1><span class="pill" data-statusz></span></div>
     <div class="card"><div class="row"><h2>Havi bevétel – kiadás</h2>
       <button class="switch ${UI.riportRejtett ? 'on' : ''}" role="switch" aria-checked="${UI.riportRejtett}" data-act="riportRejtett"><span class="sm">Rejtettekkel</span><span class="tr"><span class="kn"></span></span></button></div>
-      <table class="tbl num"><thead><tr><th scope="col" style="width:22%">Hónap</th><th scope="col" style="width:26%">Bevétel</th><th scope="col" style="width:26%">Kiadás</th><th scope="col" style="width:26%">Egyenleg</th></tr></thead>
+      <div class="tblWrap"><table class="tbl num"><thead><tr><th scope="col" style="width:22%">Hónap</th><th scope="col" style="width:26%">Bevétel</th><th scope="col" style="width:26%">Kiadás</th><th scope="col" style="width:26%">Egyenleg</th></tr></thead>
       <tbody>${sorok.join('')}</tbody>
-      <tfoot><tr><td>Összesen</td><td class="pos">${szam(tb, true)}</td><td class="neg">${szam(-tk, true)}</td><td class="${tb - tk >= 0 ? 'pos' : 'neg'}">${szam(tb - tk, true)}</td></tr></tfoot></table>
-      <div class="sm muted">* folyamatban lévő hónap. A grafikonok és a kategóriánkénti bontás a következő verzióban érkeznek.</div></div>
+      <tfoot><tr><td>Össz.</td><td class="pos">${szam(tb)}</td><td class="neg">${szam(tk)}</td><td class="${tb - tk >= 0 ? 'pos' : 'neg'}">${szam(tb - tk, true)}</td></tr></tfoot></table></div>
+      <div class="sm muted">* folyamatban lévő hónap. „Tavaly 1–${nap}.”: tavaly ugyanebben a hónapban a ${nap}. napig, hogy a folyamatban lévő hónap összevethető legyen. A grafikonok és a kategóriánkénti bontás a következő verzióban érkeznek.</div></div>
   </div>${tabbar('rip')}`;
 }
 
@@ -521,18 +529,22 @@ const szamOlv = (s) => { const n = parseFloat(String(s || '').replace(/\s/g, '')
 
 function nezetRogzites(id) {
   if (!F || F.id !== (id || F.id) || (id === null && F.mod === 'szerk') || F.fresh) { F = ujUrlap(id); }
-  return `<div class="screen noTab" style="display:flex;flex-direction:column;gap:10px">
+  return `<div class="entry">
     <div class="navbar"><button class="linkbtn l" data-act="megse">Mégse</button><span class="ttl">${F.mod === 'szerk' ? 'Tétel szerkesztése' : 'Új tétel'}</span><span class="r sm muted" id="fDatumCim">${esc(datumCim())}</span></div>
     <div class="seg">${[['ki', 'Kiadás'], ['be', 'Bevétel'], ['at', 'Átvezetés']].map(([k, l]) => `<button data-tipus="${k}" class="${F.tipus === k ? 'on' : ''}">${l}</button>`).join('')}</div>
     <div><div id="fOsszeg" class="amount num"></div><div id="fAl" class="sub num"></div></div>
-    <div id="fSzamlaSor"></div>
-    <div class="row" style="justify-content:flex-start;gap:8px"><span class="sm muted" style="font-size:14px">Dátum</span>${datumChipek()}</div>
-    <div class="field"><label for="fMegj">Megjegyzés</label><input id="fMegj" type="text" autocomplete="off" placeholder="pl. Lidl" value="${esc(F.megj)}"></div>
-    <div id="fChipek"></div>
-    <div id="fDeviza"></div>
-    <div class="keys" style="margin-top:auto">${billentyuk()}</div>
-    <button class="primary" data-act="mentes">Mentés</button>
-    ${F.mod === 'szerk' ? '<button class="secondary danger" data-act="torles">Tétel törlése</button>' : ''}
+    <div class="entryMid">
+      <div id="fSzamlaSor"></div>
+      <div class="row" style="justify-content:flex-start;gap:8px"><span class="sm muted" style="font-size:14px">Dátum</span>${datumChipek()}</div>
+      <div class="field"><label for="fMegj">Megjegyzés</label><input id="fMegj" type="text" autocomplete="off" placeholder="pl. Lidl" value="${esc(F.megj)}"></div>
+      <div id="fChipek"></div>
+      <div id="fDeviza"></div>
+      ${F.mod === 'szerk' ? '<button class="secondary danger" data-act="torles">Tétel törlése</button>' : ''}
+    </div>
+    <div class="entryFoot">
+      <div class="keys">${billentyuk()}</div>
+      <button class="primary big" data-act="mentes">Mentés</button>
+    </div>
   </div>`;
 }
 function datumCim() { const ma = maISO(); return F.datum === ma ? 'Ma, ' + datumRovid(ma) : F.datum === napEltol(ma, -1) ? 'Tegnap, ' + datumRovid(F.datum) : datumRovid(F.datum); }
@@ -546,6 +558,18 @@ function billentyuk() {
   const dev = F.tipus !== 'at' ? szamlaPn(F.szamla) !== 'HUF' : szamlaPn(F.szamla) !== 'HUF';
   return ['1', '2', '3', '4', '5', '6', '7', '8', '9', dev ? ',' : '000', '0', 'del']
     .map((k) => `<button class="num" data-key="${k}" aria-label="${k === 'del' ? 'Törlés' : k}">${k === 'del' ? '⌫' : k}</button>`).join('');
+}
+/** Gyors frissítés számgomb-nyomásra: csak az összeg és az alatta lévő sor változik. */
+function osszegFrissit() {
+  const pn = szamlaPn(F.szamla), szin = { ki: 'neg', be: 'pos', at: 'acc' }[F.tipus];
+  const el = $('#fOsszeg');
+  if (!el) return;
+  const ures = !F.osszeg, n = szamOlv(F.osszeg);
+  el.className = 'amount num ' + (ures ? 'empty' : szin);
+  el.textContent = (ures ? '0' : ({ ki: '−', be: '+', at: '' }[F.tipus]) + F.osszeg.replace(/\B(?=(\d{3})+(?!\d))/g, nbsp).replace(/(,\d*)\u00a0/g, '$1')) + nbsp + (pn === 'HUF' ? 'Ft' : pn === 'EUR' ? '€' : '$');
+  $('#fAl').textContent = F.tipus !== 'at' && pn !== 'HUF' && n ? `≈ ${ft(F.huf ? szamOlv(F.huf) : n * arfolyam(pn))}` : '';
+  const h = $('#fHuf'); if (h) h.placeholder = n ? ezres(n * arfolyam(pn)) : '';
+  const c = $('#fCelOsszeg'); if (c && n) c.placeholder = (n * arfolyam(pn) / arfolyam(szamlaPn(F.cel))).toFixed(2).replace('.', ',');
 }
 function rogzitesFrissit() {   // részleges frissítés (a megjegyzés mező fókusza megmarad)
   const pn = szamlaPn(F.szamla), szin = { ki: 'neg', be: 'pos', at: 'acc' }[F.tipus];
@@ -746,7 +770,7 @@ document.addEventListener('click', async (e) => {
       if (tized !== undefined) { if (tized.length < 2) F.osszeg += d.key; }
       else if ((egesz + d.key).replace(/^0+/, '').length <= 9) F.osszeg = (F.osszeg + d.key).replace(/^0+(?=\d)/, '');
     }
-    rogzitesFrissit(); return;
+    osszegFrissit(); return;
   }
   if (d.kat) { F.kat = d.kat; F.sugg = ''; rogzitesFrissit(); return; }
   if (d.nap) { F.datum = d.nap; render(); return; }
