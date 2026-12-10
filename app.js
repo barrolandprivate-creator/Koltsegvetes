@@ -2,7 +2,7 @@
  * Offline-first: minden adat a telefonon (IndexedDB), a Google Sheet szinkron a háttérben fut.
  */
 'use strict';
-const APP_VERZIO = '1.1.0';
+const APP_VERZIO = '1.2.0';
 const LAPOK = ['Szamlak', 'Kategoriak', 'Tetelek', 'Ismetlodo'];
 const ALAP_ARFOLYAM = { HUF: 1, EUR: 369.6, USD: 339.3 };
 const CEL_MIN = 100000, CEL_MAX = 150000;
@@ -236,8 +236,10 @@ function szamit() {
 }
 
 /** Napi összes pénz (rejtett tételek nélkül, mai árfolyamon), a 30 napos átlag változásához. */
-function trend() {
+/** Napi összes pénz (az összesbe számító zsebek, rejtett tételek nélkül) az első tétel napjától máig. */
+function napiOsszes() {
   const c = szamit();
+  if (c.napi !== undefined) return c.napi;
   const delta = new Map();
   const add = (nap, v) => delta.set(nap, (delta.get(nap) || 0) + v);
   let kezdo = 0;
@@ -249,22 +251,27 @@ function trend() {
     if (t.tipus === 'be' && c.osszesbenId.has(t.szamla)) add(nap, t.osszeg * arfolyam(szamlaPn(t.szamla)));
     if (t.tipus === 'at') {
       if (c.osszesbenId.has(t.szamla)) add(nap, -t.osszeg * arfolyam(szamlaPn(t.szamla)));
-      if (c.osszesbenId.has(t.cel_szamla)) add(nap, (t.cel_osszeg === '' ? t.osszeg : t.cel_osszeg) * arfolyam(szamlaPn(t.cel_szamla)));
+      if (c.osszesbenId.has(t.cel_szamla)) add(nap, (t.cel_osszeg === '' || t.cel_osszeg == null ? t.osszeg : t.cel_osszeg) * arfolyam(szamlaPn(t.cel_szamla)));
     }
   });
   const napok = [...delta.keys()].sort();
+  c.napi = null;
   if (!napok.length) return null;
-  const ma = maISO();
-  const sor = [];
+  const ma = maISO(), sor = [];
   let e = kezdo, i = 0;
   for (let d = napok[0]; d <= ma; d = napEltol(d, 1)) {
     while (i < napok.length && napok[i] <= d) { e += delta.get(napok[i]); i++; }
     sor.push(e);
   }
-  if (sor.length < 400) return null;
+  c.napi = { d0: napok[0], sor };
+  return c.napi;
+}
+function trend() {
+  const n = napiOsszes();
+  if (!n || n.sor.length < 400) return null;
+  const sor = n.sor;
   const atlag = (a, b) => sor.slice(a, b).reduce((x, y) => x + y, 0) / (b - a);
-  const most = atlag(sor.length - 30, sor.length), evvel = atlag(sor.length - 395, sor.length - 365);
-  return most - evvel;
+  return atlag(sor.length - 30, sor.length) - atlag(sor.length - 395, sor.length - 365);
 }
 
 function honapKulcs(eltol = 0) { const d = new Date(); const x = new Date(d.getFullYear(), d.getMonth() + eltol, 1); return `${x.getFullYear()}-${pad(x.getMonth() + 1)}`; }
@@ -332,7 +339,7 @@ function javaslat(megj, tipus) {
 }
 
 // ------------------------------------------------------------------ útvonalak
-let UI = { tobbZseb: false, listaNapok: 30, riportRejtett: false, zseb: '', utvonal: '' };
+let UI = { tobbZseb: false, listaNapok: 30, riportRejtett: false, zseb: '', utvonal: '', katTipus: 'ki', katIdo: 'ho1', katNyit: new Set() };
 let F = null;   // a rögzítő / szerkesztő űrlap állapota
 function aktivSzerkesztes() { const h = location.hash; return h.startsWith('#/uj') || h.startsWith('#/szerk') || h.startsWith('#/ism/') || h.startsWith('#/beallitas') || h.startsWith('#/zseb') || h.startsWith('#/egyeztet/'); }
 function menj(hash) { if (location.hash === hash) render(); else location.hash = hash; }
@@ -507,14 +514,156 @@ function nezetTetelek() {
 }
 
 // ------------------------------------------------------------------ Riportok (V1: havi táblázat)
+// ------------------------------------------------------------------ grafikon segédek
+const HO3 = ['jan', 'feb', 'márc', 'ápr', 'máj', 'jún', 'júl', 'aug', 'szept', 'okt', 'nov', 'dec'];
+function grafSzel() { return Math.max(250, Math.min(window.innerWidth || 390, 600) - 66); }
+function lepes(tartomany, db) {
+  const nyers = tartomany / Math.max(1, db), p = Math.pow(10, Math.floor(Math.log10(nyers || 1))), r = nyers / p;
+  return (r <= 1 ? 1 : r <= 2 ? 2 : r <= 2.5 ? 2.5 : r <= 5 ? 5 : 10) * p;
+}
+function rovidOsszeg(v) {
+  const a = Math.abs(v), s = v < 0 ? '−' : '';
+  if (a >= 1e6) return s + (a / 1e6).toFixed(a % 1e6 === 0 ? 0 : 1).replace('.', ',') + ' M';
+  if (a >= 1000) return s + Math.round(a / 1000) + ' e';
+  return s + Math.round(a);
+}
+function utvonal(pontok) { return pontok.map(([x, y], i) => `${i ? 'L' : 'M'}${x.toFixed(1)},${y.toFixed(1)}`).join(' '); }
+function racsFelirat(min, max, yf) {
+  const st = lepes(max - min, 3), out = [];
+  for (let v = Math.ceil(min / st) * st; v <= max; v += st) if (Math.abs(v) >= st / 1000) out.push(`<text x="0" y="${(yf(v) - 3).toFixed(1)}">${rovidOsszeg(v)}</text>`);
+  return out.join('');
+}
+function racs(min, max, W, yf) {
+  const st = lepes(max - min, 3), out = [];
+  for (let v = Math.ceil(min / st) * st; v <= max; v += st) {
+    if (Math.abs(v) < st / 1000) continue;
+    const y = yf(v);
+    out.push(`<line x1="0" y1="${y.toFixed(1)}" x2="${W}" y2="${y.toFixed(1)}" class="gl"/><text x="0" y="${(y - 3).toFixed(1)}">${rovidOsszeg(v)}</text>`);
+  }
+  return out.join('');
+}
+
+/** Megtakarítási cél grafikon: halmozott havi kiadás, az utolsó 6 hónap átlagos görbéjével. */
+function riportCel(W) {
+  const c = szamit(), cel = celElorejelzes();
+  const most = new Date(), y0 = most.getFullYear(), m0 = most.getMonth(), nap = most.getDate();
+  const utolso = new Date(y0, m0 + 1, 0).getDate();
+  const honapok = [1, 2, 3, 4, 5, 6].map((i) => honapKulcs(-i)), mk = honapKulcs(0);
+  const napi = honapok.map(() => new Array(32).fill(0)), aktualis = new Array(32).fill(0);
+  c.tetelek.forEach((t) => {
+    if (t.rejtett || t.tipus !== 'ki') return;
+    const m = t.datum.slice(0, 7), d = Number(t.datum.slice(8, 10)), hi = honapok.indexOf(m);
+    if (hi >= 0) napi[hi][d] += tetelHuf(t); else if (m === mk) aktualis[d] += tetelHuf(t);
+  });
+  const atl = new Array(32).fill(0);
+  napi.forEach((g) => { let s = 0; for (let d = 1; d <= 31; d++) { s += g[d]; atl[d] += s / 6; } });
+  const akt = [0]; for (let d = 1; d <= 31; d++) akt[d] = akt[d - 1] + aktualis[d];
+  const varh = (d) => akt[nap] + Math.max(0, atl[d] - atl[nap]);
+  const H = 140, max = Math.max(1, atl[utolso], varh(utolso), akt[nap]) * 1.08;
+  const x = (d) => ((d - 1) / Math.max(1, utolso - 1)) * W, yf = (v) => H - (v / max) * (H - 8);
+  const pAtl = [], pAkt = [], pVarh = [];
+  for (let d = 1; d <= utolso; d++) { pAtl.push([x(d), yf(atl[d])]); if (d <= nap) pAkt.push([x(d), yf(akt[d])]); if (d >= nap) pVarh.push([x(d), yf(varh(d))]); }
+  const v = cel.varhato;
+  const badge = v < CEL_MIN ? '<span class="badge neg">Cél alatt</span>' : v <= CEL_MAX ? '<span class="badge pos">Célban</span>' : '<span class="badge pos">Cél felett</span>';
+  const hNev = HONAP_NEV[m0], h1 = Number(honapok[5].slice(5)) - 1, h6 = Number(honapok[0].slice(5)) - 1;
+  return `<div class="card"><div class="row"><h2>Megtakarítási cél – ${hNev}</h2>${badge}</div>
+    <div class="rowb" style="justify-content:flex-start;gap:8px;flex-wrap:wrap"><span class="num ${v >= CEL_MIN ? 'pos' : 'neg'}" style="font-size:26px;font-weight:700">${ezer(v, true)} Ft</span><span class="sm muted">várható hó végén · cél: <b class="pos">+100–150 e</b></span></div>
+    <svg class="cx" width="${W}" height="${H + 22}" viewBox="0 0 ${W} ${H + 22}" role="img" aria-label="Halmozott havi kiadás az átlagos hónaphoz képest">
+      ${racs(0, max, W, yf)}<line x1="0" y1="${H}" x2="${W}" y2="${H}" class="ax"/>
+      <path d="${utvonal(pAtl)}" class="ln-atl"/>
+      ${pVarh.length > 1 ? `<path d="${utvonal(pVarh)}" class="ln-varh"/>` : ''}
+      <path d="${utvonal(pAkt)}" class="ln-fo"/>
+      <circle cx="${x(nap).toFixed(1)}" cy="${yf(atl[nap]).toFixed(1)}" r="3.5" class="pt-atl"/><circle cx="${x(nap).toFixed(1)}" cy="${yf(akt[nap]).toFixed(1)}" r="4.5" class="pt-fo"/>
+      <text x="0" y="${H + 16}">1.</text><text x="${x(10).toFixed(1)}" y="${H + 16}" text-anchor="middle">10.</text><text x="${x(20).toFixed(1)}" y="${H + 16}" text-anchor="middle">20.</text><text x="${W}" y="${H + 16}" text-anchor="end">${utolso}.</text>
+    </svg>
+    <div class="legend"><span><i class="lg-fo"></i>${hNev} eddig</span><span><i class="lg-varh"></i>várható</span><span><i class="lg-atl"></i>átlagos hónap (${HO3[h1]}–${HO3[h6]})</span></div>
+    <div style="font-size:13px;line-height:1.45;color:var(--text2)">${datumRovid(maISO())[0].toUpperCase() + datumRovid(maISO()).slice(1, -1)}-ig ${ezer(cel.eddig)} Ft ment el, az átlagos hónapban ilyenkor ${ezer(cel.atlagNapig)} Ft. Várható bevétel: ${ezer(cel.bevAtlag)} Ft (6 havi átlag), várható kiadás: ${ezer(cel.varhatoKiadas)} Ft.</div></div>`;
+}
+
+/** Összes pénz az elmúlt 12 hónapban: napi érték és 30 napos átlag. */
+function riportOsszes(W) {
+  const n = napiOsszes();
+  if (!n || n.sor.length < 60) return '';
+  const sor = n.sor, L = Math.min(366, sor.length), kezd = sor.length - L;
+  const atl = [];
+  for (let i = kezd; i < sor.length; i++) { const a = Math.max(0, i - 29); let s = 0; for (let j = a; j <= i; j++) s += sor[j]; atl.push(s / (i - a + 1)); }
+  const napi = sor.slice(kezd);
+  let min = Math.min(...napi, ...atl), max = Math.max(...napi, ...atl);
+  const tav = Math.max(1, max - min); min -= tav * 0.06; max += tav * 0.06;
+  const H = 140, x = (i) => (i / Math.max(1, L - 1)) * W, yf = (v) => H - ((v - min) / (max - min)) * (H - 8);
+  const d0 = napEltol(maISO(), -(L - 1));
+  const jelek = [];
+  let db = 0;
+  for (let i = L - 1; i >= 0; i--) {
+    const d = napEltol(d0, i);
+    if (d.slice(8) === '01') { const xx = x(i).toFixed(1); jelek.push(`<line x1="${xx}" y1="${H}" x2="${xx}" y2="${H + 4}" class="ax"/>${db % 2 === 0 && i > 8 && i < L - 8 ? `<text x="${xx}" y="${H + 16}" text-anchor="middle">${HO3[Number(d.slice(5, 7)) - 1]}</text>` : ''}`); db++; }
+  }
+  const eleje = atl[0], vege = atl[atl.length - 1], kul = vege - eleje;
+  return `<div class="card"><h2>Összes pénz – elmúlt 12 hónap</h2>
+    <div class="num" style="font-size:13px;color:var(--text2)">30 napos átlag: ${ezres(eleje)} → ${ezres(vege)} Ft <b class="${kul >= 0 ? 'pos' : 'neg'}">(${ezer(kul, true)})</b></div>
+    <svg class="cx" width="${W}" height="${H + 22}" viewBox="0 0 ${W} ${H + 22}" role="img" aria-label="Napi összes pénz és 30 napos átlag az elmúlt 12 hónapban">
+      ${racs(min, max, W, yf)}<line x1="0" y1="${H}" x2="${W}" y2="${H}" class="ax"/>${jelek.join('')}
+      <path d="${utvonal(napi.map((v, i) => [x(i), yf(v)]))}" class="ln-vek"/>
+      <path d="${utvonal(atl.map((v, i) => [x(i), yf(v)]))}" class="ln-fo"/>
+      ${racsFelirat(min, max, yf)}
+    </svg>
+    <div class="legend"><span><i class="lg-vek"></i>napi egyenleg</span><span><i class="lg-fo"></i>30 napos átlag</span></div>
+    <div class="sm muted">Az Összes pénzbe számító zsebek, a rejtett tételek nélkül (pl. autóeladás és -vétel).</div></div>`;
+}
+
+/** Havi egyenleg oszlopdiagram a célsávval. */
+function riportOszlopok(W, ertekek) {
+  const H = 150, maxP = Math.max(CEL_MAX * 1.15, ...ertekek.map((r) => r.v)), minN = Math.min(0, ...ertekek.map((r) => r.v));
+  const yf = (v) => 8 + ((maxP - v) / (maxP - minN)) * (H - 16), nul = yf(0), slot = W / ertekek.length, bw = Math.min(26, slot * 0.62);
+  const oszl = ertekek.map((r, i) => {
+    const y = yf(Math.max(0, r.v)), h = Math.max(2, Math.abs(yf(r.v) - nul)), cx = slot * i + slot / 2;
+    return `<rect x="${(cx - bw / 2).toFixed(1)}" y="${(r.v >= 0 ? y : nul).toFixed(1)}" width="${bw.toFixed(1)}" height="${h.toFixed(1)}" rx="3" class="${r.v >= 0 ? 'b-pos' : 'b-neg'}" ${r.folyamatban ? 'opacity="0.55"' : ''}/>
+      <text x="${cx.toFixed(1)}" y="${H + 14}" text-anchor="middle">${r.cimke}</text>`;
+  }).join('');
+  return `<svg class="cx" width="${W}" height="${H + 20}" viewBox="0 0 ${W} ${H + 20}" role="img" aria-label="Havi egyenleg oszlopdiagram a 100–150 ezres célsávval">
+    <rect x="0" y="${yf(CEL_MAX).toFixed(1)}" width="${W}" height="${(yf(CEL_MIN) - yf(CEL_MAX)).toFixed(1)}" class="band"/>
+    <text x="${W}" y="${(yf(CEL_MAX) - 4).toFixed(1)}" text-anchor="end" class="bandL">cél 100–150 e</text>
+    <line x1="0" y1="${nul.toFixed(1)}" x2="${W}" y2="${nul.toFixed(1)}" class="nul"/>${oszl}</svg>`;
+}
+
+/** Kategóriánkénti bontás. */
+function riportKategoriak() {
+  const c = szamit(), tipus = UI.katTipus, ido = UI.katIdo;
+  const honapok = ido === 'ho0' ? [honapKulcs(0)] : ido === 'ho1' ? [honapKulcs(-1)] : Array.from({ length: 12 }, (_, i) => honapKulcs(-1 - i));
+  const oszto = ido === 'ev' ? 12 : 1;
+  const csop = new Map();
+  let ossz = 0;
+  c.tetelek.forEach((t) => {
+    if (t.tipus !== tipus || (t.rejtett && !UI.riportRejtett) || !honapok.includes(t.datum.slice(0, 7))) return;
+    const k = S.Kategoriak.get(t.kategoria), pid = k ? (k.szulo || k.id) : '_', kid = k ? k.id : '_';
+    if (!csop.has(pid)) csop.set(pid, { id: pid, nev: pid === '_' ? 'Kategória nélkül' : katNev(pid), ossz: 0, al: new Map() });
+    const g = csop.get(pid), h = tetelHuf(t);
+    g.ossz += h; g.al.set(kid, (g.al.get(kid) || 0) + h); ossz += h;
+  });
+  const lista = [...csop.values()].sort((a, b) => b.ossz - a.ossz), max = Math.max(1, ...lista.map((g) => g.ossz));
+  const sor = (g) => {
+    const nyitva = UI.katNyit.has(g.id), al = [...g.al.entries()].sort((a, b) => b[1] - a[1]);
+    return `<button class="katRow" data-katp="${esc(g.id)}" aria-expanded="${nyitva}"><span class="katT"><span>${esc(g.nev)}</span><span class="num"><b>${ezres(g.ossz / oszto)}</b> <span class="muted">${Math.round((g.ossz / Math.max(1, ossz)) * 100)}%</span></span></span>
+      <span class="katBar"><span class="${tipus === 'ki' ? 'b-neg' : 'b-pos'}" style="width:${((g.ossz / max) * 100).toFixed(1)}%"></span></span></button>
+      ${nyitva && al.length > 1 ? `<div class="katAl">${al.map(([kid, v]) => `<div class="rowb num"><span>${esc(kid === '_' ? '–' : rovidKat(katNev(kid)))}</span><span>${ezres(v / oszto)}</span></div>`).join('')}</div>` : ''}`;
+  };
+  return `<div class="card"><h2>Kategóriák</h2>
+    <div class="seg" style="grid-template-columns:repeat(2,minmax(0,1fr))">${[['ki', 'Kiadás'], ['be', 'Bevétel']].map(([k, l]) => `<button data-act="katTipus" data-v="${k}" class="${tipus === k ? 'on' : ''}">${l}</button>`).join('')}</div>
+    <div class="chips">${[['ho0', 'Ez a hó'], ['ho1', 'Előző hó'], ['ev', '12 havi átlag']].map(([k, l]) => `<button class="chip ${ido === k ? 'on' : ''}" data-act="katIdo" data-v="${k}">${l}</button>`).join('')}</div>
+    <div class="rowb num" style="font-size:14px"><span class="muted">${ido === 'ev' ? 'Havonta átlagosan' : 'Összesen'}</span><b class="${tipus === 'ki' ? 'neg' : 'pos'}">${ft(ossz / oszto)}</b></div>
+    ${lista.map(sor).join('') || '<div class="empty">Nincs tétel ebben az időszakban.</div>'}
+    <div class="sm muted">Koppints egy kategóriára a bontásért. ${ido === 'ev' ? `Az előző 12 teljes hónap (${HO3[Number(honapok[11].slice(5)) - 1]}–${HO3[Number(honapok[0].slice(5)) - 1]}) havi átlaga. ` : ''}A rejtett tételek a „Rejtettekkel” kapcsoló szerint számítanak.</div></div>`;
+}
+
 function nezetRiportok() {
-  const c = szamit(), forras = UI.riportRejtett ? c.haviR : c.havi;
-  const sorok = [];
+  const c = szamit(), forras = UI.riportRejtett ? c.haviR : c.havi, W = grafSzel();
+  const sorok = [], ertekek = [];
   let tb = 0, tk = 0;
   for (let i = 12; i >= 0; i--) {
     const m = honapKulcs(-i), h = forras[m] || { be: 0, ki: 0 };
     tb += h.be; tk += h.ki;
     const [y, mm] = m.split('-').map(Number);
+    ertekek.push({ v: h.be - h.ki, cimke: HO3[mm - 1].slice(0, 3), folyamatban: i === 0 });
     sorok.push(`<tr><th scope="row" style="font-weight:500">${y !== new Date().getFullYear() ? String(y).slice(2) + '. ' : ''}${HONAP[mm - 1]}${i === 0 ? '*' : ''}</th><td class="pos">${szam(h.be)}</td><td class="neg">${szam(h.ki)}</td><td class="${h.be - h.ki >= 0 ? 'pos' : 'neg'}" style="font-weight:600">${szam(h.be - h.ki, true)}</td></tr>`);
   }
   // tavaly ugyaneddig: az aktuális hónap 1-jétől a mai napig, egy évvel korábban
@@ -527,12 +676,16 @@ function nezetRiportok() {
   sorok.push(`<tr class="ly"><th scope="row" style="font-weight:500">tavaly 1–${nap}.</th><td class="pos">${szam(ly.be)}</td><td class="neg">${szam(ly.ki)}</td><td class="${ly.be - ly.ki >= 0 ? 'pos' : 'neg'}" style="font-weight:600">${szam(ly.be - ly.ki, true)}</td></tr>`);
   return `<div class="screen">
     <div class="hdr"><h1>Riportok</h1><span class="pill" data-statusz></span></div>
+    ${riportCel(W)}
+    ${riportOsszes(W)}
     <div class="card"><div class="row"><h2>Havi bevétel – kiadás</h2>
       <button class="switch ${UI.riportRejtett ? 'on' : ''}" role="switch" aria-checked="${UI.riportRejtett}" data-act="riportRejtett"><span class="sm">Rejtettekkel</span><span class="tr"><span class="kn"></span></span></button></div>
+      ${riportOszlopok(W, ertekek)}
       <div class="tblWrap"><table class="tbl num"><thead><tr><th scope="col" style="width:22%">Hónap</th><th scope="col" style="width:26%">Bevétel</th><th scope="col" style="width:26%">Kiadás</th><th scope="col" style="width:26%">Egyenleg</th></tr></thead>
       <tbody>${sorok.join('')}</tbody>
       <tfoot><tr><td>Össz.</td><td class="pos">${szam(tb)}</td><td class="neg">${szam(tk)}</td><td class="${tb - tk >= 0 ? 'pos' : 'neg'}">${szam(tb - tk, true)}</td></tr></tfoot></table></div>
-      <div class="sm muted">* folyamatban lévő hónap. „Tavaly 1–${nap}.”: tavaly ugyanebben a hónapban a ${nap}. napig, hogy a folyamatban lévő hónap összevethető legyen. A grafikonok és a kategóriánkénti bontás a következő verzióban érkeznek.</div></div>
+      <div class="sm muted">* folyamatban lévő hónap. „Tavaly 1–${nap}.”: tavaly ugyanebben a hónapban a ${nap}. napig, hogy a folyamatban lévő hónap összevethető legyen.</div></div>
+    ${riportKategoriak()}
   </div>${tabbar('rip')}`;
 }
 
@@ -900,10 +1053,11 @@ document.addEventListener('click', async (e) => {
   if (go) { if (go.dataset.go.startsWith('#/uj')) F = null; if (go.dataset.go.startsWith('#/zseb/')) Z = null; menj(go.dataset.go); return; }
   const szr = e.target.closest('[data-szamla]');
   if (szr) { E = null; menj('#/egyeztet/' + encodeURIComponent(szr.dataset.szamla)); return; }
-  const el = e.target.closest('[data-act],[data-tipus],[data-key],[data-kat],[data-nap],[data-itipus],[data-zseb]');
+  const el = e.target.closest('[data-act],[data-tipus],[data-key],[data-kat],[data-nap],[data-itipus],[data-zseb],[data-katp]');
   if (!el) return;
   const d = el.dataset;
   if ('zseb' in d) { UI.zseb = d.zseb; render(); return; }
+  if (d.katp) { if (UI.katNyit.has(d.katp)) UI.katNyit.delete(d.katp); else UI.katNyit.add(d.katp); render(); return; }
   if (d.tipus) { F.tipus = d.tipus; F.sugg = ''; if (d.tipus !== 'at') F.kat = topKategoriak(d.tipus, 1)[0] || ''; if (d.tipus === 'at') F.cel = ''; render(); return; }
   if (d.key) {
     if (d.key === 'del') F.osszeg = F.osszeg.slice(0, -1);
@@ -922,6 +1076,8 @@ document.addEventListener('click', async (e) => {
     case 'tobbZseb': UI.tobbZseb = !UI.tobbZseb; render(); break;
     case 'tobbNap': UI.listaNapok += 30; render(); break;
     case 'riportRejtett': UI.riportRejtett = !UI.riportRejtett; render(); break;
+    case 'katTipus': UI.katTipus = d.v; UI.katNyit.clear(); render(); break;
+    case 'katIdo': UI.katIdo = d.v; render(); break;
     case 'megse': F = null; if (history.length > 1) history.back(); else menj('#/'); break;
     case 'rejtett': F.rejtett = !F.rejtett; rogzitesFrissit(); break;
     case 'valSzamla': szamlaValaszto(F.tipus === 'at' ? 'Honnan' : 'Számla', null, (v) => { F.szamla = v; if (F.cel === v) F.cel = ''; F.huf = ''; render(); }); break;

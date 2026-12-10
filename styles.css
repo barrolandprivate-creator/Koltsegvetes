@@ -3,7 +3,7 @@
   --bg:#F2F2F7; --card:#FFFFFF; --cardline:#E5E5EA; --sep:#E5E5EA; --text:#000000; --text2:#3A3A3C; --muted:#6C6C70;
   --accent:#0064D2; --pos:#248A3D; --neg:#D70015; --negbg:#FFE5E3; --negsoft:#F2A39C; --posband:#A8E0B9; --posbg:#E3F5E8;
   --neutral:#8E8E93; --tick:#C7C7CC; --line2:#D1D1D6; --seg:#E3E3E8; --segon:#FFFFFF; --placeholder:#AEAEB2;
-  --switchon:#34C759; --bar:rgba(249,249,249,0.94); --key:#FFFFFF; --keyon:#D1D1D6; --overlay:rgba(0,0,0,0.35);
+  --switchon:#34C759; --thin:#A0A7B4; --bar:rgba(249,249,249,0.94); --key:#FFFFFF; --keyon:#D1D1D6; --overlay:rgba(0,0,0,0.35);
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
@@ -11,7 +11,7 @@
     --bg:#000000; --card:#1C1C1E; --cardline:#2C2C2E; --sep:#38383A; --text:#FFFFFF; --text2:#D1D1D6; --muted:#98989F;
     --accent:#0A84FF; --pos:#30D158; --neg:#FF453A; --negbg:#3A1A18; --negsoft:#8E3A33; --posband:#1F5130; --posbg:#173322;
     --neutral:#8E8E93; --tick:#48484A; --line2:#3A3A3C; --seg:#2C2C2E; --segon:#636366; --placeholder:#636366;
-    --switchon:#30D158; --bar:rgba(22,22,24,0.94); --key:#2C2C2E; --keyon:#48484A; --overlay:rgba(0,0,0,0.6);
+    --switchon:#30D158; --thin:#5E6470; --bar:rgba(22,22,24,0.94); --key:#2C2C2E; --keyon:#48484A; --overlay:rgba(0,0,0,0.6);
     color-scheme: dark;
   }
 }
@@ -19,7 +19,7 @@
   --bg:#000000; --card:#1C1C1E; --cardline:#2C2C2E; --sep:#38383A; --text:#FFFFFF; --text2:#D1D1D6; --muted:#98989F;
   --accent:#0A84FF; --pos:#30D158; --neg:#FF453A; --negbg:#3A1A18; --negsoft:#8E3A33; --posband:#1F5130; --posbg:#173322;
   --neutral:#8E8E93; --tick:#48484A; --line2:#3A3A3C; --seg:#2C2C2E; --segon:#636366; --placeholder:#636366;
-  --switchon:#30D158; --bar:rgba(22,22,24,0.94); --key:#2C2C2E; --keyon:#48484A; --overlay:rgba(0,0,0,0.6);
+  --switchon:#30D158; --thin:#5E6470; --bar:rgba(22,22,24,0.94); --key:#2C2C2E; --keyon:#48484A; --overlay:rgba(0,0,0,0.6);
   color-scheme: dark;
 }
 
@@ -173,3 +173,31 @@ a { color: var(--accent); text-decoration: none; }
 
 .toast { position: fixed; left: 50%; bottom: calc(96px + env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 30; background: var(--text); color: var(--bg); padding: 10px 16px; border-radius: 12px; font-size: 14px; font-weight: 500; max-width: 90%; text-align: center; }
 .empty { text-align: center; color: var(--muted); padding: 32px 16px; }
+
+/* v1.2 grafikonok */
+.cx { display: block; overflow: visible; }
+.cx text { font-size: 10px; fill: var(--muted); font-variant-numeric: tabular-nums; paint-order: stroke; stroke: var(--card); stroke-width: 3px; stroke-linejoin: round; }
+.cx .gl { stroke: var(--sep); } .cx .ax { stroke: var(--tick); } .cx .nul { stroke: var(--neutral); }
+.cx path { fill: none; stroke-linejoin: round; stroke-linecap: round; }
+.cx .ln-fo { stroke: var(--accent); stroke-width: 3; }
+.cx .ln-varh { stroke: var(--accent); stroke-width: 2; stroke-dasharray: 3 4; opacity: .7; }
+.cx .ln-atl { stroke: var(--neutral); stroke-width: 2; stroke-dasharray: 5 4; }
+.cx .ln-vek { stroke: var(--thin); stroke-width: 1.2; }
+.cx .pt-fo { fill: var(--accent); } .cx .pt-atl { fill: var(--neutral); }
+.cx .band { fill: var(--posbg); } .cx .bandL { fill: var(--pos); font-weight: 600; }
+.cx .b-pos { fill: var(--pos); } .cx .b-neg { fill: var(--neg); }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12px; color: var(--text2); }
+.legend span { display: flex; align-items: center; gap: 6px; }
+.legend i { display: inline-block; width: 16px; }
+.lg-fo { height: 3px; background: var(--accent); border-radius: 2px; }
+.lg-varh { height: 0; border-top: 2px dashed var(--accent); }
+.lg-atl { height: 0; border-top: 2px dashed var(--neutral); }
+.lg-vek { height: 1px; background: var(--thin); }
+.katRow { display: flex; flex-direction: column; gap: 5px; width: 100%; padding: 8px 0 0; border: 0; border-top: 1px solid var(--sep); background: none; text-align: left; color: var(--text); font-size: 14px; }
+.katT { display: flex; justify-content: space-between; gap: 10px; }
+.katT > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.katT > span:last-child { white-space: nowrap; }
+.katBar { display: block; height: 6px; border-radius: 3px; background: var(--seg); overflow: hidden; }
+.katBar span { display: block; height: 100%; border-radius: 3px; }
+.katBar .b-neg { background: var(--negsoft); } .katBar .b-pos { background: var(--posband); }
+.katAl { display: flex; flex-direction: column; gap: 4px; padding: 2px 0 2px 12px; font-size: 13px; color: var(--text2); }
