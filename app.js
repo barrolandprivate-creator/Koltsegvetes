@@ -1,0 +1,844 @@
+/* Költségvetés app – V1
+ * Offline-first: minden adat a telefonon (IndexedDB), a Google Sheet szinkron a háttérben fut.
+ */
+'use strict';
+const APP_VERZIO = '1.0.0';
+const LAPOK = ['Szamlak', 'Kategoriak', 'Tetelek', 'Ismetlodo'];
+const ALAP_ARFOLYAM = { HUF: 1, EUR: 369.6, USD: 339.3 };
+const CEL_MIN = 100000, CEL_MAX = 150000;
+const HONAP = ['jan.', 'febr.', 'márc.', 'ápr.', 'máj.', 'jún.', 'júl.', 'aug.', 'szept.', 'okt.', 'nov.', 'dec.'];
+const HONAP_NEV = ['január', 'február', 'március', 'április', 'május', 'június', 'július', 'augusztus', 'szeptember', 'október', 'november', 'december'];
+const NAP_ROVID = ['v', 'h', 'k', 'sze', 'cs', 'p', 'szo'];
+const NAP_NEV = ['vasárnap', 'hétfő', 'kedd', 'szerda', 'csütörtök', 'péntek', 'szombat'];
+const GYAK = { het: 'hetente', ho: 'havonta', ev: 'évente' };
+
+// ------------------------------------------------------------------ segédfüggvények
+const $ = (sel, root = document) => root.querySelector(sel);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const nbsp = ' ';
+function ezres(n) { return Math.round(Math.abs(n)).toString().replace(/\B(?=(\d{3})+(?!\d))/g, nbsp); }
+function ft(n, elojel) { const s = ezres(n) + nbsp + 'Ft'; return elojel ? (n < 0 ? '−' : '+') + s : (n < 0 ? '−' + s : s); }
+function szam(n, elojel) { const s = ezres(n); return elojel ? (n < 0 ? '−' : '+') + s : (n < 0 ? '−' + s : s); }
+function ezer(n, elojel) { const s = ezres(Math.abs(n) / 1000) + nbsp + 'e'; return (n < 0 ? '−' : (elojel ? '+' : '')) + s; }
+function penz(n, cur, elojel) {
+  if (cur === 'HUF') return ft(n, elojel);
+  const s = Math.abs(n).toLocaleString('hu-HU', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + nbsp + (cur === 'EUR' ? '€' : '$');
+  return (n < 0 ? '−' : (elojel ? '+' : '')) + s;
+}
+const pad = (n) => String(n).padStart(2, '0');
+function maISO() { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; }
+function idoMost() { const d = new Date(); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; }
+function napEltol(iso, n) { const [y, m, d] = iso.split('-').map(Number); const x = new Date(y, m - 1, d + n); return `${x.getFullYear()}-${pad(x.getMonth() + 1)}-${pad(x.getDate())}`; }
+function datumRovid(iso) { const [, m, d] = iso.split('-').map(Number); return `${HONAP[m - 1]} ${d}.`; }
+function napNeve(iso) { const [y, m, d] = iso.split('-').map(Number); return NAP_NEV[new Date(y, m - 1, d).getDay()]; }
+function ujId(elotag) { return elotag + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
+function rovidKat(nev) { return nev.replace(/^Gyerekek - /, ''); }
+function toast(msg) { const t = document.createElement('div'); t.className = 'toast'; t.textContent = msg; document.body.appendChild(t); setTimeout(() => t.remove(), 2200); }
+const ICON = {
+  home: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/></svg>',
+  plus: '<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>',
+  chart: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>',
+  gear: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>',
+  back: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg>',
+  down: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 10l5 5 5-5"/></svg>',
+  up: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 14l5-5 5 5"/></svg>',
+  cal: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16v14H4zM4 10h16M8 3v4M16 3v4"/></svg>',
+  repeat: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 2l4 4-4 4M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4M21 13v2a3 3 0 0 1-3 3H3"/></svg>'
+};
+
+// ------------------------------------------------------------------ helyi adatbázis (IndexedDB)
+const DB = {
+  db: null,
+  open() {
+    return new Promise((res, rej) => {
+      const r = indexedDB.open('koltsegvetes', 1);
+      r.onupgradeneeded = () => {
+        const db = r.result;
+        LAPOK.forEach((l) => db.createObjectStore(l, { keyPath: 'id' }));
+        db.createObjectStore('meta');
+        db.createObjectStore('kimeno');
+      };
+      r.onsuccess = () => { DB.db = r.result; res(); };
+      r.onerror = () => rej(r.error);
+    });
+  },
+  all(store) {
+    return new Promise((res, rej) => {
+      const out = [];
+      const req = DB.db.transaction(store).objectStore(store).openCursor();
+      req.onsuccess = () => { const c = req.result; if (c) { out.push({ key: c.key, value: c.value }); c.continue(); } else res(out); };
+      req.onerror = () => rej(req.error);
+    });
+  },
+  putMany(store, items, keyed) {   // items: [rec] vagy keyed esetén [[key, value]]
+    return new Promise((res, rej) => {
+      const tx = DB.db.transaction(store, 'readwrite');
+      const os = tx.objectStore(store);
+      items.forEach((it) => (keyed ? os.put(it[1], it[0]) : os.put(it)));
+      tx.oncomplete = () => res();
+      tx.onerror = () => rej(tx.error);
+    });
+  },
+  del(store, keys) {
+    return new Promise((res, rej) => {
+      const tx = DB.db.transaction(store, 'readwrite');
+      keys.forEach((k) => tx.objectStore(store).delete(k));
+      tx.oncomplete = () => res();
+      tx.onerror = () => rej(tx.error);
+    });
+  },
+  clear(store) {
+    return new Promise((res, rej) => {
+      const tx = DB.db.transaction(store, 'readwrite');
+      tx.objectStore(store).clear();
+      tx.oncomplete = () => res();
+      tx.onerror = () => rej(tx.error);
+    });
+  }
+};
+
+// ------------------------------------------------------------------ állapot
+const S = {
+  Szamlak: new Map(), Kategoriak: new Map(), Tetelek: new Map(), Ismetlodo: new Map(),
+  meta: { url: '', kulcs: '', since: 0, arfolyam: {}, tema: 'auto', utolsoSzinkron: 0, utolsoSzamla: '' },
+  kimeno: new Map(),      // 'Lap|id' -> rekord
+  szinkronAllapot: 'idle', // idle | fut | hiba | offline | kulcs
+  szinkronHiba: '',
+  cache: null             // számított adatok, minden változásnál törlődik
+};
+
+async function betolt() {
+  await DB.open();
+  for (const l of LAPOK) (await DB.all(l)).forEach(({ value }) => S[l].set(value.id, value));
+  (await DB.all('meta')).forEach(({ key, value }) => { S.meta[key] = value; });
+  (await DB.all('kimeno')).forEach(({ key, value }) => S.kimeno.set(key, value));
+}
+async function metaMent(kv) {
+  Object.assign(S.meta, kv);
+  await DB.putMany('meta', Object.entries(kv), true);
+}
+
+/** Helyi mentés: azonnal a telefonra, majd a kimenő sorba a szinkronhoz. */
+async function ment(lap, rec) {
+  rec.modositva = Date.now();
+  S[lap].set(rec.id, rec);
+  S.kimeno.set(lap + '|' + rec.id, rec);
+  S.cache = null;
+  await DB.putMany(lap, [rec]);
+  await DB.putMany('kimeno', [[lap + '|' + rec.id, rec]], true);
+  szinkronKesve();
+}
+
+// ------------------------------------------------------------------ szinkron
+let szinkronTimer = null, szinkronFut = false;
+function szinkronKesve(ms = 1500) { clearTimeout(szinkronTimer); szinkronTimer = setTimeout(szinkron, ms); }
+
+async function szinkron(teljes) {
+  if (szinkronFut || !S.meta.url || !S.meta.kulcs) return;
+  if (!navigator.onLine) { S.szinkronAllapot = 'offline'; frissitStatusz(); return; }
+  szinkronFut = true; S.szinkronAllapot = 'fut'; frissitStatusz();
+  const elkuldott = [...S.kimeno.entries()].map(([k, r]) => [k, r.modositva]);
+  const valtozasok = {};
+  S.kimeno.forEach((rec, k) => { const lap = k.split('|')[0]; (valtozasok[lap] = valtozasok[lap] || []).push(rec); });
+  try {
+    const resp = await fetch(S.meta.url, {
+      method: 'POST', body: JSON.stringify({ kulcs: S.meta.kulcs, since: teljes ? 0 : (S.meta.since || 0), valtozasok }), redirect: 'follow'
+    });
+    const v = await resp.json();
+    if (!v.ok) {
+      S.szinkronAllapot = v.hiba === 'kulcs' ? 'kulcs' : 'hiba';
+      S.szinkronHiba = v.hiba || 'ismeretlen';
+    } else {
+      // elküldött tételek törlése a sorból (ha közben nem módosultak újra)
+      const torlendo = elkuldott.filter(([k, m]) => S.kimeno.get(k) && S.kimeno.get(k).modositva === m).map(([k]) => k);
+      torlendo.forEach((k) => S.kimeno.delete(k));
+      await DB.del('kimeno', torlendo);
+      for (const lap of LAPOK) {
+        const bejovo = (v.adatok && v.adatok[lap]) || [];
+        const ment_ = [];
+        bejovo.forEach((rec) => {
+          if (String(rec.id).startsWith('__ures')) return;
+          const fuggo = S.kimeno.get(lap + '|' + rec.id);
+          if (fuggo && fuggo.modositva > rec.modositva) return;   // helyben újabb, az megy fel legközelebb
+          S[lap].set(rec.id, rec);
+          ment_.push(rec);
+        });
+        if (ment_.length) await DB.putMany(lap, ment_);
+      }
+      const arf = {};
+      if (v.arfolyam) Object.entries(v.arfolyam).forEach(([k, x]) => { if (x) arf[k] = x; });
+      await metaMent({ since: v.ido, utolsoSzinkron: Date.now(), arfolyam: Object.assign({}, S.meta.arfolyam, arf) });
+      S.szinkronAllapot = 'idle'; S.szinkronHiba = '';
+      S.cache = null;
+      if (!aktivSzerkesztes()) render();
+    }
+  } catch (err) {
+    S.szinkronAllapot = navigator.onLine ? 'hiba' : 'offline';
+    S.szinkronHiba = String(err && err.message || err);
+  }
+  szinkronFut = false;
+  frissitStatusz();
+  if (S.kimeno.size && S.szinkronAllapot === 'idle') szinkronKesve(500);
+}
+
+function statuszHtml() {
+  const f = S.kimeno.size;
+  const ido = S.meta.utolsoSzinkron ? new Date(S.meta.utolsoSzinkron) : null;
+  const idoS = ido ? `${pad(ido.getHours())}:${pad(ido.getMinutes())}` : '–';
+  let cls = '', txt;
+  if (!S.meta.url || !S.meta.kulcs) { cls = 'warn'; txt = 'Nincs beállítva'; }
+  else if (S.szinkronAllapot === 'fut') { cls = 'warn'; txt = 'Szinkron…'; }
+  else if (S.szinkronAllapot === 'kulcs') { cls = 'err'; txt = 'Hibás kulcs'; }
+  else if (S.szinkronAllapot === 'hiba') { cls = 'err'; txt = f ? `${f} vár · hiba` : 'Szinkronhiba'; }
+  else if (S.szinkronAllapot === 'offline' || f) { cls = 'warn'; txt = f ? `${f} tétel vár` : 'Offline'; }
+  else txt = 'Szinkron · ' + idoS;
+  return `<span class="dot ${cls}"></span><span>${esc(txt)}</span>`;
+}
+function frissitStatusz() { document.querySelectorAll('[data-statusz]').forEach((el) => { el.innerHTML = statuszHtml(); }); }
+
+// ------------------------------------------------------------------ számítások
+const elo = (r) => r && !r.torolve;
+function szamlak() { return [...S.Szamlak.values()].filter((a) => elo(a) && !a.archivalt).sort((a, b) => a.sorrend - b.sorrend); }
+function arfolyam(cur) { return cur === 'HUF' ? 1 : (S.meta.arfolyam[cur] || ALAP_ARFOLYAM[cur] || 1); }
+function szamlaPn(id) { const a = S.Szamlak.get(id); return a ? a.penznem : 'HUF'; }
+function tetelHuf(t) { return typeof t.huf === 'number' && t.huf !== 0 ? t.huf : t.osszeg * arfolyam(szamlaPn(t.szamla)); }
+function katNev(id) { const k = S.Kategoriak.get(id); return k ? k.nev : ''; }
+
+function szamit() {
+  if (S.cache) return S.cache;
+  const tetelek = [...S.Tetelek.values()].filter(elo).sort((a, b) => (a.datum < b.datum ? 1 : -1));
+  const egyenleg = new Map();
+  S.Szamlak.forEach((a) => egyenleg.set(a.id, Number(a.kezdo) || 0));
+  tetelek.forEach((t) => {
+    if (t.tipus === 'ki') egyenleg.set(t.szamla, (egyenleg.get(t.szamla) || 0) - t.osszeg);
+    else if (t.tipus === 'be') egyenleg.set(t.szamla, (egyenleg.get(t.szamla) || 0) + t.osszeg);
+    else if (t.tipus === 'at') {
+      egyenleg.set(t.szamla, (egyenleg.get(t.szamla) || 0) - t.osszeg);
+      egyenleg.set(t.cel_szamla, (egyenleg.get(t.cel_szamla) || 0) + (t.cel_osszeg === '' || t.cel_osszeg == null ? t.osszeg : t.cel_osszeg));
+    }
+  });
+  const osszesbenId = new Set(szamlak().filter((a) => a.osszesben).map((a) => a.id));
+  let osszes = 0;
+  osszesbenId.forEach((id) => { osszes += (egyenleg.get(id) || 0) * arfolyam(szamlaPn(id)); });
+  // havi összesítők (rejtett nélkül és rejtettel)
+  const havi = {}, haviR = {};
+  tetelek.forEach((t) => {
+    if (t.tipus === 'at') return;
+    const m = t.datum.slice(0, 7), h = tetelHuf(t);
+    for (const [obj, ok] of [[havi, !t.rejtett], [haviR, true]]) {
+      if (!ok) continue;
+      obj[m] = obj[m] || { be: 0, ki: 0 };
+      obj[m][t.tipus] += h;
+    }
+  });
+  S.cache = { tetelek, egyenleg, osszes, osszesbenId, havi, haviR };
+  return S.cache;
+}
+
+/** Napi összes pénz (rejtett tételek nélkül, mai árfolyamon), a 30 napos átlag változásához. */
+function trend() {
+  const c = szamit();
+  const delta = new Map();
+  const add = (nap, v) => delta.set(nap, (delta.get(nap) || 0) + v);
+  let kezdo = 0;
+  c.osszesbenId.forEach((id) => { const a = S.Szamlak.get(id); kezdo += (Number(a.kezdo) || 0) * arfolyam(a.penznem); });
+  c.tetelek.forEach((t) => {
+    if (t.rejtett) return;
+    const nap = t.datum.slice(0, 10);
+    if (t.tipus === 'ki' && c.osszesbenId.has(t.szamla)) add(nap, -t.osszeg * arfolyam(szamlaPn(t.szamla)));
+    if (t.tipus === 'be' && c.osszesbenId.has(t.szamla)) add(nap, t.osszeg * arfolyam(szamlaPn(t.szamla)));
+    if (t.tipus === 'at') {
+      if (c.osszesbenId.has(t.szamla)) add(nap, -t.osszeg * arfolyam(szamlaPn(t.szamla)));
+      if (c.osszesbenId.has(t.cel_szamla)) add(nap, (t.cel_osszeg === '' ? t.osszeg : t.cel_osszeg) * arfolyam(szamlaPn(t.cel_szamla)));
+    }
+  });
+  const napok = [...delta.keys()].sort();
+  if (!napok.length) return null;
+  const ma = maISO();
+  const sor = [];
+  let e = kezdo, i = 0;
+  for (let d = napok[0]; d <= ma; d = napEltol(d, 1)) {
+    while (i < napok.length && napok[i] <= d) { e += delta.get(napok[i]); i++; }
+    sor.push(e);
+  }
+  if (sor.length < 400) return null;
+  const atlag = (a, b) => sor.slice(a, b).reduce((x, y) => x + y, 0) / (b - a);
+  const most = atlag(sor.length - 30, sor.length), evvel = atlag(sor.length - 395, sor.length - 365);
+  return most - evvel;
+}
+
+function honapKulcs(eltol = 0) { const d = new Date(); const x = new Date(d.getFullYear(), d.getMonth() + eltol, 1); return `${x.getFullYear()}-${pad(x.getMonth() + 1)}`; }
+
+/** Megtakarítási cél: az aktuális hónap halmozott kiadása az utolsó 6 teljes hónap átlagos görbéjéhez mérve. */
+function celElorejelzes() {
+  const c = szamit();
+  const nap = new Date().getDate();
+  const honapok = [1, 2, 3, 4, 5, 6].map((i) => honapKulcs(-i));
+  const gorbe = honapok.map(() => new Array(32).fill(0));
+  let bevOssz = 0, eddig = 0;
+  const most = honapKulcs(0);
+  c.tetelek.forEach((t) => {
+    if (t.rejtett || t.tipus === 'at') return;
+    const m = t.datum.slice(0, 7), d = Number(t.datum.slice(8, 10));
+    const hi = honapok.indexOf(m);
+    if (hi >= 0) { if (t.tipus === 'ki') gorbe[hi][d] += tetelHuf(t); else bevOssz += tetelHuf(t); }
+    if (m === most && t.tipus === 'ki') eddig += tetelHuf(t);
+  });
+  const halmoz = gorbe.map((g) => { let s = 0; return g.map((v) => (s += v)); });
+  const atlagNapig = halmoz.reduce((s, g) => s + g[Math.min(nap, 31)], 0) / 6;
+  const atlagOssz = halmoz.reduce((s, g) => s + g[31], 0) / 6;
+  const bevAtlag = bevOssz / 6;
+  const varhatoKiadas = eddig + Math.max(0, atlagOssz - atlagNapig);
+  return { nap, eddig, atlagNapig, bevAtlag, varhatoKiadas, varhato: bevAtlag - varhatoKiadas };
+}
+
+function topKategoriak(tipus, n) {
+  const tol = napEltol(maISO(), -365), db = new Map(), mind = new Map();
+  szamit().tetelek.forEach((t) => {
+    if (t.tipus !== tipus || t.ismetlodo || !t.kategoria) return;
+    mind.set(t.kategoria, (mind.get(t.kategoria) || 0) + 1);
+    if (t.datum >= tol) db.set(t.kategoria, (db.get(t.kategoria) || 0) + 1);
+  });
+  const lista = [...db.entries()].sort((a, b) => b[1] - a[1] || (mind.get(b[0]) || 0) - (mind.get(a[0]) || 0)).map(([id]) => id).filter((id) => elo(S.Kategoriak.get(id)));
+  if (lista.length < n) {
+    [...S.Kategoriak.values()].filter((k) => elo(k) && k.tipus === tipus && k.szulo && !lista.includes(k.id))
+      .sort((a, b) => a.sorrend - b.sorrend).forEach((k) => lista.push(k.id));
+  }
+  return lista.slice(0, n);
+}
+
+/** Megjegyzés első szava -> kategória (legalább 4 előfordulás, 75%-os többség). */
+let javaslatTerkep = null;
+function javaslat(megj, tipus) {
+  if (!javaslatTerkep) {
+    const m = new Map();
+    szamit().tetelek.forEach((t) => {
+      if (t.tipus === 'at' || !t.megjegyzes || !t.kategoria) return;
+      const k = t.tipus + '|' + t.megjegyzes.trim().toLowerCase().split(/[ ,.;]+/)[0];
+      if (k.length < 5) return;
+      const x = m.get(k) || new Map();
+      x.set(t.kategoria, (x.get(t.kategoria) || 0) + 1);
+      m.set(k, x);
+    });
+    javaslatTerkep = new Map();
+    m.forEach((x, k) => {
+      const ossz = [...x.values()].reduce((a, b) => a + b, 0);
+      const [kat, n] = [...x.entries()].sort((a, b) => b[1] - a[1])[0];
+      if (ossz >= 4 && n / ossz >= 0.75) javaslatTerkep.set(k, kat);
+    });
+  }
+  const szo = (megj || '').trim().toLowerCase().split(/[ ,.;]+/)[0];
+  return szo.length >= 3 ? javaslatTerkep.get(tipus + '|' + szo) || null : null;
+}
+
+// ------------------------------------------------------------------ útvonalak
+let UI = { tobbZseb: false, listaNapok: 30, riportRejtett: false };
+let F = null;   // a rögzítő / szerkesztő űrlap állapota
+function aktivSzerkesztes() { const h = location.hash; return h.startsWith('#/uj') || h.startsWith('#/szerk') || h.startsWith('#/ism/') || h.startsWith('#/beallitas'); }
+function menj(hash) { if (location.hash === hash) render(); else location.hash = hash; }
+
+function render() {
+  const h = location.hash || '#/';
+  const app = $('#app');
+  if (!S.meta.url || !S.meta.kulcs) { if (!h.startsWith('#/beallitas')) { location.hash = '#/beallitas'; return; } }
+  let html = '';
+  if (h === '#/' || h === '') html = nezetAttekintes();
+  else if (h.startsWith('#/uj')) html = nezetRogzites(null);
+  else if (h.startsWith('#/szerk/')) html = nezetRogzites(decodeURIComponent(h.slice(8)));
+  else if (h === '#/tetelek') html = nezetTetelek();
+  else if (h === '#/riportok') html = nezetRiportok();
+  else if (h === '#/beallitas') html = nezetBeallitas();
+  else if (h === '#/ism') html = nezetIsmLista();
+  else if (h.startsWith('#/ism/')) html = nezetIsmSzerk(decodeURIComponent(h.slice(6)));
+  else html = nezetAttekintes();
+  app.innerHTML = html;
+  if (h.startsWith('#/uj') || h.startsWith('#/szerk/')) rogzitesFrissit();
+  frissitStatusz();
+}
+
+function tabbar(akt) {
+  return `<nav class="tabbar">
+    <button class="tab ${akt === 'att' ? 'on' : ''}" data-go="#/">${ICON.home}<span>Áttekintés</span></button>
+    <button class="fab" data-go="#/uj" aria-label="Új tétel">${ICON.plus}</button>
+    <button class="tab ${akt === 'rip' ? 'on' : ''}" data-go="#/riportok">${ICON.chart}<span>Riportok</span></button>
+  </nav>`;
+}
+
+// ------------------------------------------------------------------ Áttekintés
+function nezetAttekintes() {
+  const c = szamit();
+  const tr = trend();
+  // 7 nap
+  const ma = maISO(), napok = [];
+  for (let i = 6; i >= 0; i--) napok.push(napEltol(ma, -i));
+  const napiKi = new Map(napok.map((d) => [d, 0]));
+  c.tetelek.forEach((t) => { const d = t.datum.slice(0, 10); if (t.tipus === 'ki' && !t.rejtett && napiKi.has(d)) napiKi.set(d, napiKi.get(d) + tetelHuf(t)); });
+  const max = Math.max(1, ...napiKi.values()), het = [...napiKi.values()].reduce((a, b) => a + b, 0);
+  const W = 100 / 7;
+  const oszlopok = napok.map((d, i) => {
+    const v = napiKi.get(d), hgt = v > 0 ? Math.max(3, (v / max) * 110) : 0, ma_ = d === ma;
+    const [y, m, dd] = d.split('-').map(Number), wd = NAP_ROVID[new Date(y, m - 1, dd).getDay()];
+    const lbl = v >= 10000 ? Math.round(v / 1000) + nbsp + 'e' : v > 0 ? (v / 1000).toFixed(1).replace('.', ',') + nbsp + 'e' : '';
+    return `<div class="b ${ma_ ? 'today' : ''}" style="left:calc(${(i + 0.5) * W}% - 14px);top:${128 - hgt}px;height:${hgt}px"></div>
+      <div class="bl num" style="left:${i * W}%;width:${W}%;top:${128 - hgt - 16}px">${lbl}</div>
+      <div class="dl ${ma_ ? 'today' : ''}" style="left:${i * W}%;width:${W}%">${wd}<br>${ma_ ? 'ma' : datumRovid(d)}</div>`;
+  }).join('');
+  // hónap
+  const m0 = honapKulcs(0), m1 = honapKulcs(-1);
+  const h0 = c.havi[m0] || { be: 0, ki: 0 }, h1 = c.havi[m1] || { be: 0, ki: 0 };
+  const e0 = h0.be - h0.ki, e1 = h1.be - h1.ki;
+  const [hy, hm] = m0.split('-').map(Number);
+  // cél
+  const cel = celElorejelzes();
+  const v = cel.varhato, poz = (x) => Math.max(0, Math.min(100, ((x + 300000) / 600000) * 100));
+  const celBadge = v < CEL_MIN ? '<span class="badge neg">Cél alatt</span>' : v <= CEL_MAX ? '<span class="badge pos">Célban</span>' : '<span class="badge pos">Cél felett</span>';
+  // zsebek
+  const csop = [];
+  szamlak().forEach((a) => {
+    const e = c.egyenleg.get(a.id) || 0;
+    if (a.penznem !== 'HUF' && Math.abs(e) < 0.5) return;
+    let g = csop.find((x) => x.nev === a.csoport);
+    if (!g) { g = { nev: a.csoport, sorok: [], ossz: 0, bent: a.osszesben }; csop.push(g); }
+    g.sorok.push({ a, e });
+    g.ossz += e * arfolyam(a.penznem);
+  });
+  const latszik = csop.filter((g) => g.bent).slice(0, 3), rejtett = csop.filter((g) => !latszik.includes(g));
+  const csopHtml = (g) => `<div class="grp"><div class="grpH num"><span>${esc(g.nev)}</span><span>${g.sorok.some((s) => s.a.penznem !== 'HUF') ? '≈ ' : ''}${ft(g.ossz)}</span></div>
+    ${g.sorok.map(({ a, e }) => `<div class="acctRow num"><span>${esc(a.nev)}${a.osszesben ? '' : '<br><span class="sm muted">nincs az összesben</span>'}</span>
+      <span style="text-align:right"><b>${penz(e, a.penznem)}</b>${a.penznem !== 'HUF' ? `<br><span class="sm muted">≈ ${ft(e * arfolyam(a.penznem))}</span>` : ''}</span></div>`).join('')}</div>`;
+  const utolso = c.tetelek.slice(0, 5);
+  return `<div class="screen">
+    <div class="hdr"><h1>Áttekintés</h1><button class="pill" data-go="#/beallitas" data-statusz aria-label="Szinkron állapota és beállítások"></button></div>
+    <div class="card" style="gap:4px"><div class="lbl">Összes pénz</div><div class="big num">${ft(c.osszes)}</div>
+      ${tr !== null ? `<div class="sm ${tr >= 0 ? 'pos' : 'neg'}" style="font-size:13px;font-weight:500">${tr >= 0 ? '↑' : '↓'} ${ezer(tr, true)} Ft egy év alatt (30 napos átlag)</div>` : ''}</div>
+    <div class="card"><div class="rowb"><h2>Kiadások – elmúlt 7 nap</h2><span class="num neg" style="font-size:13px;font-weight:600">${ft(-het)}</span></div>
+      <div class="bars" role="img" aria-label="Napi kiadások az elmúlt 7 napban"><div class="base"></div>${oszlopok}</div></div>
+    <div class="card"><div class="rowb"><h2>${HONAP_NEV[hm - 1][0].toUpperCase() + HONAP_NEV[hm - 1].slice(1)} ${hy}</h2><span class="sm muted">Ft</span></div>
+      <div class="grid3 num"><div><div class="sm muted">Bevétel</div><div class="v pos">${szam(h0.be, true)}</div></div>
+        <div><div class="sm muted">Kiadás</div><div class="v neg">${szam(-h0.ki, true)}</div></div>
+        <div class="divL"><div class="sm muted">Egyenleg</div><div class="v ${e0 >= 0 ? 'pos' : 'neg'}" style="font-weight:700">${szam(e0, true)}</div></div></div>
+      <div class="sm muted num sepT">${HONAP_NEV[Number(m1.slice(5)) - 1][0].toUpperCase() + HONAP_NEV[Number(m1.slice(5)) - 1].slice(1)}: <span class="pos">${szam(h1.be, true)}</span> · <span class="neg">${szam(-h1.ki, true)}</span> · <span class="${e1 >= 0 ? 'pos' : 'neg'}" style="font-weight:600">${szam(e1, true)}</span></div></div>
+    <div class="card"><div class="row"><h2>Megtakarítási cél</h2>${celBadge}</div>
+      <div class="rowb" style="justify-content:flex-start;gap:8px"><span class="num ${v >= CEL_MIN ? 'pos' : 'neg'}" style="font-size:28px;font-weight:700">${ezer(v, true)} Ft</span><span class="sm muted" style="font-size:13px">várható hó végén</span></div>
+      <div class="scale"><div class="band" style="left:${poz(CEL_MIN)}%;width:${poz(CEL_MAX) - poz(CEL_MIN)}%"></div><div class="zero" style="left:50%"></div>
+        <div class="mk" style="left:${poz(v)}%;background:${v >= CEL_MIN ? 'var(--pos)' : 'var(--neg)'}"></div></div>
+      <div class="scaleL num"><span style="left:0">−300 e</span><span style="left:50%;transform:translateX(-50%)">0</span><span class="pos" style="left:${(poz(CEL_MIN) + poz(CEL_MAX)) / 2}%;transform:translateX(-50%);font-weight:600">cél: +100–150 e</span><span style="right:0">+300 e</span></div>
+      <div style="font-size:13px;line-height:1.45;color:var(--text2)">${datumRovid(maISO())[0].toUpperCase() + datumRovid(maISO()).slice(1, -1)}-ig ${ezer(cel.eddig)} Ft ment el. Egy átlagos hónapban (utolsó 6 hó) ilyenkor ${ezer(cel.atlagNapig)} Ft tart a költés.</div></div>
+    <div class="card" style="gap:14px"><h2>Zsebek</h2>
+      ${latszik.map(csopHtml).join('')}
+      ${UI.tobbZseb ? rejtett.map(csopHtml).join('') : ''}
+      ${rejtett.length ? `<button class="more" data-act="tobbZseb">${UI.tobbZseb ? 'Kevesebb ' + ICON.up : `További zsebek (${rejtett.length}) ` + ICON.down}</button>` : ''}</div>
+    <div class="card"><h2>Utolsó 5 tétel</h2>${utolso.map(sorHtml).join('') || '<div class="empty">Még nincs tétel.</div>'}
+      <button class="more" data-go="#/tetelek">Összes tétel (elmúlt 30 nap) →</button></div>
+  </div>${tabbar('att')}`;
+}
+
+function sorHtml(t) {
+  const ido = t.datum.slice(11, 16), nap = t.datum.slice(0, 10), ma = maISO();
+  const mikor = nap === ma ? 'ma ' + ido : nap === napEltol(ma, -1) ? 'tegnap ' + ido : datumRovid(nap) + ' ' + ido;
+  let cim, al, osszeg, cls;
+  if (t.tipus === 'at') {
+    const a = S.Szamlak.get(t.szamla), b = S.Szamlak.get(t.cel_szamla);
+    cim = 'Átvezetés'; al = `${a ? a.nev : '?'} → ${b ? b.nev : '?'} · ${mikor}`; osszeg = penz(t.osszeg, szamlaPn(t.szamla)); cls = 'acc';
+  } else {
+    const a = S.Szamlak.get(t.szamla);
+    cim = katNev(t.kategoria) || '(nincs kategória)'; al = `${a ? a.nev : '?'} · ${mikor}`;
+    osszeg = penz(t.tipus === 'ki' ? -t.osszeg : t.osszeg, szamlaPn(t.szamla), true); cls = t.tipus === 'ki' ? 'neg' : 'pos';
+  }
+  return `<button class="txRow" data-go="#/szerk/${encodeURIComponent(t.id)}"><span class="l"><span class="t">${esc(cim)}${t.megjegyzes ? `<span> · ${esc(t.megjegyzes)}</span>` : ''}${t.rejtett ? '<span> · rejtett</span>' : ''}</span><span class="s">${esc(al)}${t.ismetlodo ? ' · ismétlődő' : ''}</span></span><span class="a num ${cls}">${osszeg}</span></button>`;
+}
+
+// ------------------------------------------------------------------ Tételek (gördülő 30 nap)
+function nezetTetelek() {
+  const c = szamit(), tol = napEltol(maISO(), -(UI.listaNapok - 1));
+  const lista = c.tetelek.filter((t) => t.datum.slice(0, 10) >= tol);
+  let be = 0, ki = 0;
+  const napok = new Map();
+  lista.forEach((t) => {
+    const d = t.datum.slice(0, 10);
+    if (!napok.has(d)) napok.set(d, []);
+    napok.get(d).push(t);
+    if (!t.rejtett && t.tipus === 'be') be += tetelHuf(t);
+    if (!t.rejtett && t.tipus === 'ki') ki += tetelHuf(t);
+  });
+  const ma = maISO();
+  const kartyak = [...napok.entries()].map(([d, ts]) => {
+    const napiKi = ts.filter((t) => t.tipus === 'ki').reduce((s, t) => s + tetelHuf(t), 0);
+    const cim = (d === ma ? 'Ma · ' : d === napEltol(ma, -1) ? 'Tegnap · ' : '') + datumRovid(d) + ', ' + napNeve(d);
+    return `<div class="card" style="padding:12px 16px"><div class="rowb sm muted num" style="font-weight:600"><span>${esc(cim)}</span><span>${napiKi ? ft(-napiKi) : ''}</span></div>${ts.map(sorHtml).join('')}</div>`;
+  }).join('');
+  return `<div class="screen">
+    <div class="navbar"><button class="linkbtn l" data-go="#/">${ICON.back}Áttekintés</button><span></span><span class="r pill" data-statusz></span></div>
+    <div class="hdr" style="padding-top:0"><h1>Tételek</h1></div>
+    <div class="sm muted" style="font-size:13px;margin:-4px 4px 10px">Elmúlt ${UI.listaNapok} nap · ${datumRovid(tol)} – ${datumRovid(ma)} · ${lista.length} tétel</div>
+    <div class="card"><div class="grid3 num"><div><div class="xs muted">Bevétel</div><div style="font-weight:600" class="pos">${szam(be, true)}</div></div>
+      <div><div class="xs muted">Kiadás</div><div style="font-weight:600" class="neg">${szam(-ki, true)}</div></div>
+      <div><div class="xs muted">Egyenleg</div><div style="font-weight:700" class="${be - ki >= 0 ? 'pos' : 'neg'}">${szam(be - ki, true)}</div></div></div></div>
+    ${kartyak || '<div class="empty">Nincs tétel ebben az időszakban.</div>'}
+    <button class="secondary" data-act="tobbNap">Korábbi 30 nap betöltése</button>
+  </div>${tabbar('')}`;
+}
+
+// ------------------------------------------------------------------ Riportok (V1: havi táblázat)
+function nezetRiportok() {
+  const c = szamit(), forras = UI.riportRejtett ? c.haviR : c.havi;
+  const sorok = [];
+  let tb = 0, tk = 0;
+  for (let i = 11; i >= 0; i--) {
+    const m = honapKulcs(-i), h = forras[m] || { be: 0, ki: 0 };
+    tb += h.be; tk += h.ki;
+    const [y, mm] = m.split('-').map(Number);
+    sorok.push(`<tr><th scope="row" style="font-weight:500">${y !== new Date().getFullYear() ? String(y).slice(2) + '. ' : ''}${HONAP[mm - 1]}${i === 0 ? '*' : ''}</th><td class="pos">${szam(h.be, true)}</td><td class="neg">${szam(-h.ki, true)}</td><td class="${h.be - h.ki >= 0 ? 'pos' : 'neg'}" style="font-weight:600">${szam(h.be - h.ki, true)}</td></tr>`);
+  }
+  return `<div class="screen">
+    <div class="hdr"><h1>Riportok</h1><span class="pill" data-statusz></span></div>
+    <div class="card"><div class="row"><h2>Havi bevétel – kiadás</h2>
+      <button class="switch ${UI.riportRejtett ? 'on' : ''}" role="switch" aria-checked="${UI.riportRejtett}" data-act="riportRejtett"><span class="sm">Rejtettekkel</span><span class="tr"><span class="kn"></span></span></button></div>
+      <table class="tbl num"><thead><tr><th scope="col" style="width:22%">Hónap</th><th scope="col" style="width:26%">Bevétel</th><th scope="col" style="width:26%">Kiadás</th><th scope="col" style="width:26%">Egyenleg</th></tr></thead>
+      <tbody>${sorok.join('')}</tbody>
+      <tfoot><tr><td>Összesen</td><td class="pos">${szam(tb, true)}</td><td class="neg">${szam(-tk, true)}</td><td class="${tb - tk >= 0 ? 'pos' : 'neg'}">${szam(tb - tk, true)}</td></tr></tfoot></table>
+      <div class="sm muted">* folyamatban lévő hónap. A grafikonok és a kategóriánkénti bontás a következő verzióban érkeznek.</div></div>
+  </div>${tabbar('rip')}`;
+}
+
+// ------------------------------------------------------------------ Rögzítés / szerkesztés
+function ujUrlap(id) {
+  if (id && S.Tetelek.get(id)) {
+    const t = S.Tetelek.get(id);
+    const pn = szamlaPn(t.szamla);
+    return {
+      mod: 'szerk', id, tipus: t.tipus, osszeg: String(t.osszeg).replace('.', ','), szamla: t.szamla, cel: t.cel_szamla || '',
+      celOsszeg: t.tipus === 'at' && t.cel_osszeg !== '' ? String(t.cel_osszeg).replace('.', ',') : '',
+      kat: t.kategoria || '', datum: t.datum.slice(0, 10), ido: t.datum.slice(11, 16) || '12:00', megj: t.megjegyzes || '',
+      rejtett: !!t.rejtett, huf: pn !== 'HUF' && t.huf ? String(Math.round(t.huf)) : '', ism: t.ismetlodo || '', sugg: '', eredeti: t
+    };
+  }
+  const elso = szamlak()[0];
+  const szamla = S.meta.utolsoSzamla && S.Szamlak.get(S.meta.utolsoSzamla) && elo(S.Szamlak.get(S.meta.utolsoSzamla)) ? S.meta.utolsoSzamla : (elso ? elso.id : '');
+  return { mod: 'uj', id: ujId('T'), tipus: 'ki', osszeg: '', szamla, cel: '', celOsszeg: '', kat: topKategoriak('ki', 1)[0] || '', datum: maISO(), ido: idoMost(), megj: '', rejtett: false, huf: '', ism: '', sugg: '' };
+}
+const szamOlv = (s) => { const n = parseFloat(String(s || '').replace(/\s/g, '').replace(',', '.')); return isNaN(n) ? 0 : n; };
+
+function nezetRogzites(id) {
+  if (!F || F.id !== (id || F.id) || (id === null && F.mod === 'szerk') || F.fresh) { F = ujUrlap(id); }
+  return `<div class="screen noTab" style="display:flex;flex-direction:column;gap:10px">
+    <div class="navbar"><button class="linkbtn l" data-act="megse">Mégse</button><span class="ttl">${F.mod === 'szerk' ? 'Tétel szerkesztése' : 'Új tétel'}</span><span class="r sm muted" id="fDatumCim">${esc(datumCim())}</span></div>
+    <div class="seg">${[['ki', 'Kiadás'], ['be', 'Bevétel'], ['at', 'Átvezetés']].map(([k, l]) => `<button data-tipus="${k}" class="${F.tipus === k ? 'on' : ''}">${l}</button>`).join('')}</div>
+    <div><div id="fOsszeg" class="amount num"></div><div id="fAl" class="sub num"></div></div>
+    <div id="fSzamlaSor"></div>
+    <div class="row" style="justify-content:flex-start;gap:8px"><span class="sm muted" style="font-size:14px">Dátum</span>${datumChipek()}</div>
+    <div class="field"><label for="fMegj">Megjegyzés</label><input id="fMegj" type="text" autocomplete="off" placeholder="pl. Lidl" value="${esc(F.megj)}"></div>
+    <div id="fChipek"></div>
+    <div id="fDeviza"></div>
+    <div class="keys" style="margin-top:auto">${billentyuk()}</div>
+    <button class="primary" data-act="mentes">Mentés</button>
+    ${F.mod === 'szerk' ? '<button class="secondary danger" data-act="torles">Tétel törlése</button>' : ''}
+  </div>`;
+}
+function datumCim() { const ma = maISO(); return F.datum === ma ? 'Ma, ' + datumRovid(ma) : F.datum === napEltol(ma, -1) ? 'Tegnap, ' + datumRovid(F.datum) : datumRovid(F.datum); }
+function datumChipek() {
+  const ma = maISO(), teg = napEltol(ma, -1), egyedi = F.datum !== ma && F.datum !== teg;
+  return `<button class="chip ${F.datum === ma ? 'on' : ''}" data-nap="${ma}">Ma</button>
+    <button class="chip ${F.datum === teg ? 'on' : ''}" data-nap="${teg}">Tegnap</button>
+    <label class="chip ${egyedi ? 'on' : ''}">${ICON.cal}<span>${egyedi ? datumRovid(F.datum) : 'Választ…'}</span><input type="date" id="fDatum" max="${ma}" value="${F.datum}" aria-label="Dátum választása"></label>`;
+}
+function billentyuk() {
+  const dev = F.tipus !== 'at' ? szamlaPn(F.szamla) !== 'HUF' : szamlaPn(F.szamla) !== 'HUF';
+  return ['1', '2', '3', '4', '5', '6', '7', '8', '9', dev ? ',' : '000', '0', 'del']
+    .map((k) => `<button class="num" data-key="${k}" aria-label="${k === 'del' ? 'Törlés' : k}">${k === 'del' ? '⌫' : k}</button>`).join('');
+}
+function rogzitesFrissit() {   // részleges frissítés (a megjegyzés mező fókusza megmarad)
+  const pn = szamlaPn(F.szamla), szin = { ki: 'neg', be: 'pos', at: 'acc' }[F.tipus];
+  const ures = !F.osszeg;
+  const el = $('#fOsszeg');
+  if (!el) return;
+  el.className = 'amount num ' + (ures ? 'empty' : szin);
+  const n = szamOlv(F.osszeg);
+  el.textContent = (ures ? '0' : ({ ki: '−', be: '+', at: '' }[F.tipus]) + F.osszeg.replace(/\B(?=(\d{3})+(?!\d))/g, nbsp).replace(/(,\d*) /g, '$1')) + nbsp + (pn === 'HUF' ? 'Ft' : pn === 'EUR' ? '€' : '$');
+  $('#fAl').textContent = pn !== 'HUF' && n ? `≈ ${ft(F.huf ? szamOlv(F.huf) : n * arfolyam(pn))}` : '';
+  // számla sor
+  const a = S.Szamlak.get(F.szamla), b = S.Szamlak.get(F.cel);
+  $('#fSzamlaSor').innerHTML = F.tipus === 'at'
+    ? `<div class="row" style="gap:8px"><button class="fieldBtn" style="flex:1" data-act="valSzamla"><span class="k">Honnan</span><span class="v">${esc(a ? a.nev : '–')}</span>${ICON.down}</button>
+       <button class="fieldBtn" style="flex:1" data-act="valCel"><span class="k">Hová</span><span class="v">${esc(b ? b.nev : 'válassz')}</span>${ICON.down}</button></div>`
+    : `<div class="row"><button class="fieldBtn" style="flex:0 1 auto" data-act="valSzamla"><span class="k">Számla:</span><span class="v">${esc(a ? a.nev : '–')}</span>${ICON.down}</button>
+       <button class="switch ${F.rejtett ? 'on' : ''}" role="switch" aria-checked="${F.rejtett}" data-act="rejtett"><span>Rejtett</span><span class="tr"><span class="kn"></span></span></button></div>`;
+  // kategória chipek
+  const ch = $('#fChipek');
+  if (F.tipus === 'at') ch.innerHTML = '';
+  else {
+    let lista = topKategoriak(F.tipus, F.tipus === 'ki' ? 10 : 6);
+    if (F.kat && !lista.includes(F.kat)) lista = [F.kat, ...lista];
+    const cim = F.sugg ? `JAVASLAT A „${esc(F.megj.trim().split(/[ ,.;]+/)[0].toUpperCase())}” ALAPJÁN: ${esc(rovidKat(katNev(F.sugg)).toUpperCase())}` : (F.tipus === 'ki' ? 'Leggyakoribb kategóriák (12 hó)' : 'Kategória');
+    ch.innerHTML = `<div class="h3" style="margin-bottom:6px;${F.sugg ? 'color:var(--accent)' : ''}">${cim}</div><div class="chips">${lista.map((k) => `<button class="chip ${k === F.kat ? 'on' : ''}" style="--cur:var(--${F.tipus === 'ki' ? 'neg' : 'pos'})" data-kat="${k}">${esc(rovidKat(katNev(k)))}</button>`).join('')}<button class="chip" data-act="valKat">Több…</button></div>`;
+  }
+  // deviza
+  const dv = $('#fDeviza');
+  if (F.tipus !== 'at' && pn !== 'HUF') {
+    const rate = F.huf && n ? szamOlv(F.huf) / n : arfolyam(pn);
+    dv.innerHTML = `<div class="row" style="gap:8px"><div class="field" style="flex:1"><label for="fHuf">Forintban</label><input id="fHuf" inputmode="numeric" placeholder="${n ? ezres(n * arfolyam(pn)) : ''}" value="${esc(F.huf)}"></div>
+      <div class="field" style="flex:1"><label for="fRate">Árfolyam</label><input id="fRate" inputmode="decimal" value="${rate.toFixed(2).replace('.', ',')}"></div></div>`;
+  } else if (F.tipus === 'at' && b && pn !== szamlaPn(F.cel)) {
+    dv.innerHTML = `<div class="field"><label for="fCelOsszeg">Érkezett (${esc(szamlaPn(F.cel))})</label><input id="fCelOsszeg" inputmode="decimal" placeholder="${n ? (n * arfolyam(pn) / arfolyam(szamlaPn(F.cel))).toFixed(2).replace('.', ',') : ''}" value="${esc(F.celOsszeg)}"></div>`;
+  } else dv.innerHTML = '';
+}
+
+async function rogzitesMent() {
+  const n = szamOlv(F.osszeg);
+  if (!(n > 0)) return toast('Adj meg egy összeget.');
+  if (F.tipus !== 'at' && !F.kat) return toast('Válassz kategóriát.');
+  if (F.tipus === 'at' && (!F.cel || F.cel === F.szamla)) return toast('Válaszd ki, hová megy az átvezetés.');
+  const pn = szamlaPn(F.szamla);
+  let huf = n * arfolyam(pn);
+  if (F.tipus !== 'at' && pn !== 'HUF' && F.huf) huf = szamOlv(F.huf);
+  let celOsszeg = '';
+  if (F.tipus === 'at') {
+    const pn2 = szamlaPn(F.cel);
+    celOsszeg = pn2 === pn ? n : (F.celOsszeg ? szamOlv(F.celOsszeg) : Math.round((n * arfolyam(pn) / arfolyam(pn2)) * 100) / 100);
+  }
+  const rec = Object.assign({}, F.eredeti || {}, {
+    id: F.id, datum: F.datum + 'T' + (F.ido || '12:00'), tipus: F.tipus, osszeg: n, szamla: F.szamla,
+    cel_szamla: F.tipus === 'at' ? F.cel : '', cel_osszeg: celOsszeg, kategoria: F.tipus === 'at' ? '' : F.kat,
+    megjegyzes: F.megj.trim(), huf: Math.round(huf), rejtett: F.tipus === 'at' ? false : F.rejtett, ismetlodo: F.ism || '', torolve: false
+  });
+  await ment('Tetelek', rec);
+  if (F.mod === 'uj') await metaMent({ utolsoSzamla: F.szamla });
+  javaslatTerkep = null;
+  toast(F.mod === 'szerk' ? 'Módosítva' : 'Mentve');
+  F = null;
+  if (history.length > 1) history.back(); else menj('#/');
+}
+
+// ------------------------------------------------------------------ választó lap
+function valaszto(cim, csoportok, onPick) {
+  const bg = document.createElement('div');
+  bg.className = 'sheetBg';
+  bg.innerHTML = `<div class="sheet" role="dialog" aria-label="${esc(cim)}"><div class="grab"></div><h3>${esc(cim)}</h3>
+    ${csoportok.map((g) => `${g.nev ? `<div class="optH">${esc(g.nev)}</div>` : ''}<div class="optGrp">${g.opciok.map((o) => `<button class="opt" data-v="${esc(o.v)}"><span>${esc(o.l)}</span><span class="sm muted num">${esc(o.r || '')}</span></button>`).join('')}</div>`).join('')}</div>`;
+  bg.addEventListener('click', (e) => {
+    const o = e.target.closest('.opt');
+    if (o) { onPick(o.dataset.v); bg.remove(); } else if (e.target === bg) bg.remove();
+  });
+  document.body.appendChild(bg);
+}
+function szamlaValaszto(cim, kizar, onPick) {
+  const c = szamit(), csop = [];
+  szamlak().forEach((a) => {
+    if (a.id === kizar) return;
+    let g = csop.find((x) => x.nev === a.csoport);
+    if (!g) { g = { nev: a.csoport, opciok: [] }; csop.push(g); }
+    g.opciok.push({ v: a.id, l: a.nev, r: penz(c.egyenleg.get(a.id) || 0, a.penznem) });
+  });
+  valaszto(cim, csop, onPick);
+}
+function katValaszto(tipus, onPick) {
+  const szulok = [...S.Kategoriak.values()].filter((k) => elo(k) && k.tipus === tipus && !k.szulo).sort((a, b) => a.sorrend - b.sorrend);
+  const csop = szulok.map((p) => ({
+    nev: p.nev, opciok: [...S.Kategoriak.values()].filter((k) => elo(k) && k.szulo === p.id).sort((a, b) => a.sorrend - b.sorrend).map((k) => ({ v: k.id, l: k.nev }))
+  })).filter((g) => g.opciok.length);
+  valaszto('Kategória', csop, onPick);
+}
+
+// ------------------------------------------------------------------ Ismétlődő tételek
+function nezetIsmLista() {
+  const lista = [...S.Ismetlodo.values()].filter(elo).sort((a, b) => (a.aktiv === b.aktiv ? (a.kovetkezo < b.kovetkezo ? -1 : 1) : a.aktiv ? -1 : 1));
+  const sor = (r) => {
+    const a = S.Szamlak.get(r.szamla), pn = a ? a.penznem : 'HUF';
+    const cim = r.megjegyzes || katNev(r.kategoria) || (r.tipus === 'at' ? 'Átvezetés' : '');
+    return `<button class="txRow" data-go="#/ism/${encodeURIComponent(r.id)}"><span class="l"><span class="t">${esc(cim)}${r.aktiv ? '' : '<span> · szünetel</span>'}</span>
+      <span class="s">${esc(GYAK[r.gyakorisag] || '')} · köv.: ${r.kovetkezo ? datumRovid(r.kovetkezo) : '–'}${r.hatralevo !== '' && r.hatralevo != null ? ` · még ${r.hatralevo}×` : ''} · ${esc(a ? a.nev : '')}</span></span>
+      <span class="a num ${r.tipus === 'ki' ? 'neg' : r.tipus === 'be' ? 'pos' : 'acc'}">${penz(r.tipus === 'ki' ? -r.osszeg : r.osszeg, pn, r.tipus !== 'at')}</span></button>`;
+  };
+  const havi = lista.filter((r) => r.aktiv && r.tipus === 'ki').reduce((s, r) => s + r.osszeg * arfolyam(szamlaPn(r.szamla)) * ({ het: 52 / 12, ho: 1, ev: 1 / 12 }[r.gyakorisag] || 1), 0);
+  return `<div class="screen noTab">
+    <div class="navbar"><button class="linkbtn l" data-go="#/beallitas">${ICON.back}Beállítások</button><span class="ttl">Ismétlődő tételek</span><button class="linkbtn r" data-go="#/ism/uj">Új</button></div>
+    <div class="sm muted" style="margin:4px 4px 10px;font-size:13px">Az esedékes tételeket a rendszer minden reggel automatikusan rögzíti. Havi teher: <b class="neg num">${ft(-havi)}</b></div>
+    <div class="card">${lista.map(sor).join('') || '<div class="empty">Nincs ismétlődő tétel.</div>'}</div>
+  </div>`;
+}
+
+let I = null;   // ismétlődő űrlap állapota
+function nezetIsmSzerk(id) {
+  if (!I || I.id !== id || I.fresh) {
+    const r = id !== 'uj' && S.Ismetlodo.get(id);
+    I = r ? Object.assign({}, r) : { id: 'uj', megjegyzes: '', tipus: 'ki', osszeg: '', szamla: (szamlak()[0] || {}).id, cel_szamla: '', kategoria: topKategoriak('ki', 1)[0] || '', gyakorisag: 'ho', kovetkezo: napEltol(maISO(), 1), hatralevo: '', aktiv: true };
+  }
+  const opt = (lista, val) => lista.map(([v, l]) => `<option value="${esc(v)}" ${String(v) === String(val) ? 'selected' : ''}>${esc(l)}</option>`).join('');
+  const szOpt = szamlak().map((a) => [a.id, a.nev]);
+  const katOpt = [...S.Kategoriak.values()].filter((k) => elo(k) && k.szulo && k.tipus === (I.tipus === 'be' ? 'be' : 'ki')).sort((a, b) => a.nev.localeCompare(b.nev, 'hu')).map((k) => [k.id, k.nev]);
+  return `<div class="screen noTab stack">
+    <div class="navbar"><button class="linkbtn l" data-go="#/ism">Mégse</button><span class="ttl">${id === 'uj' ? 'Új ismétlődő' : 'Ismétlődő tétel'}</span><span></span></div>
+    <div class="seg">${[['ki', 'Kiadás'], ['be', 'Bevétel'], ['at', 'Átvezetés']].map(([k, l]) => `<button data-itipus="${k}" class="${I.tipus === k ? 'on' : ''}">${l}</button>`).join('')}</div>
+    <div class="field"><label for="iMegj">Megnevezés</label><input id="iMegj" data-i="megjegyzes" value="${esc(I.megjegyzes)}" placeholder="pl. Netflix"></div>
+    <div class="field"><label for="iOsszeg">Összeg</label><input id="iOsszeg" data-i="osszeg" inputmode="decimal" value="${esc(String(I.osszeg).replace('.', ','))}" style="text-align:right"></div>
+    <div class="field"><label for="iSzamla">${I.tipus === 'at' ? 'Honnan' : 'Számla'}</label><select id="iSzamla" data-i="szamla">${opt(szOpt, I.szamla)}</select></div>
+    ${I.tipus === 'at' ? `<div class="field"><label for="iCel">Hová</label><select id="iCel" data-i="cel_szamla"><option value="">válassz</option>${opt(szOpt, I.cel_szamla)}</select></div>`
+      : `<div class="field"><label for="iKat">Kategória</label><select id="iKat" data-i="kategoria">${opt(katOpt, I.kategoria)}</select></div>`}
+    <div class="field"><label for="iGyak">Gyakoriság</label><select id="iGyak" data-i="gyakorisag">${opt([['het', 'Hetente'], ['ho', 'Havonta'], ['ev', 'Évente']], I.gyakorisag)}</select></div>
+    <div class="field"><label for="iKov">Következő</label><input id="iKov" data-i="kovetkezo" type="date" value="${esc(I.kovetkezo)}" style="text-align:right"></div>
+    <div class="field"><label for="iHatra">Hátralévő alkalom</label><input id="iHatra" data-i="hatralevo" inputmode="numeric" placeholder="végtelen" value="${esc(I.hatralevo)}" style="text-align:right"></div>
+    <button class="switch ${I.aktiv ? 'on' : ''}" role="switch" aria-checked="${I.aktiv}" data-act="iAktiv" style="justify-content:space-between;width:100%;padding:0 4px"><span>Aktív (rögzítse automatikusan)</span><span class="tr"><span class="kn"></span></span></button>
+    <button class="primary" data-act="iMentes">Mentés</button>
+    ${id !== 'uj' ? '<button class="secondary danger" data-act="iTorles">Ismétlődő tétel törlése</button>' : ''}
+    <div class="sm muted">A már rögzített tételeket a törlés nem érinti; azokat a Tételek listában lehet szerkeszteni.</div>
+  </div>`;
+}
+async function ismMent() {
+  const n = szamOlv(I.osszeg);
+  if (!(n > 0)) return toast('Adj meg egy összeget.');
+  if (!I.kovetkezo) return toast('Add meg a következő dátumot.');
+  if (I.tipus === 'at' && (!I.cel_szamla || I.cel_szamla === I.szamla)) return toast('Válaszd ki, hová megy az átvezetés.');
+  const h = String(I.hatralevo).trim();
+  const rec = {
+    id: I.id === 'uj' ? ujId('I') : I.id, megjegyzes: (I.megjegyzes || '').trim(), tipus: I.tipus, osszeg: n, szamla: I.szamla,
+    cel_szamla: I.tipus === 'at' ? I.cel_szamla : '', kategoria: I.tipus === 'at' ? '' : I.kategoria, gyakorisag: I.gyakorisag,
+    kovetkezo: I.kovetkezo, hatralevo: h === '' ? '' : Math.max(0, parseInt(h, 10) || 0), aktiv: !!I.aktiv, torolve: false
+  };
+  await ment('Ismetlodo', rec);
+  I = null;
+  toast('Mentve');
+  menj('#/ism');
+}
+
+// ------------------------------------------------------------------ Beállítások
+function nezetBeallitas() {
+  const beallitva = S.meta.url && S.meta.kulcs;
+  const u = S.meta.utolsoSzinkron ? new Date(S.meta.utolsoSzinkron).toLocaleString('hu-HU') : 'még nem volt';
+  return `<div class="screen noTab stack">
+    <div class="navbar">${beallitva ? `<button class="linkbtn l" data-go="#/">${ICON.back}Áttekintés</button>` : '<span></span>'}<span class="ttl">Beállítások</span><span></span></div>
+    ${beallitva ? '' : '<div class="card"><h2>Üdv!</h2><div style="font-size:14px;line-height:1.5">Add meg a Google Apps Script webes alkalmazás címét és a közös kulcsot. Mindkettőt a táblázat <b>Költségvetés → Kulcs megjelenítése</b> menüje és a telepítés adja. Ha kaptál beállító linket a másik telefonról, illeszd be a <b>Cím</b> mezőbe, a kulcs mező ekkor üresen maradhat.</div></div>'}
+    <div class="card"><h2>Kapcsolat</h2>
+      <div class="field"><label for="bUrl">Cím</label><input id="bUrl" type="url" autocomplete="off" placeholder="https://script.google.com/macros/s/…/exec" value="${esc(S.meta.url)}"></div>
+      <div class="field"><label for="bKulcs">Kulcs</label><input id="bKulcs" type="password" autocomplete="off" value="${esc(S.meta.kulcs)}"></div>
+      <button class="primary" data-act="bMentes">Mentés és szinkron</button>
+      <div class="row sm"><span class="muted">Állapot</span><span class="pill" data-statusz></span></div>
+      <div class="row sm"><span class="muted">Utolsó szinkron</span><span>${esc(u)}</span></div>
+      <div class="row sm"><span class="muted">Küldésre vár</span><span>${S.kimeno.size} tétel</span></div>
+      ${S.szinkronHiba ? `<div class="sm neg">Hiba: ${esc(S.szinkronHiba)}</div>` : ''}
+      ${beallitva ? '<button class="secondary" data-act="bSzinkron">Szinkron most</button><button class="secondary" data-act="bLink">Beállító link másolása a másik telefonhoz</button>' : ''}
+    </div>
+    ${beallitva ? `<div class="card"><h2>Ismétlődő tételek</h2><button class="secondary" data-go="#/ism">${ICON.repeat}&nbsp;Ismétlődő tételek kezelése</button></div>` : ''}
+    <div class="card"><h2>Megjelenés</h2>
+      <div class="field"><label for="bTema">Téma</label><select id="bTema">${[['auto', 'Telefon szerint'], ['light', 'Világos'], ['dark', 'Sötét']].map(([v, l]) => `<option value="${v}" ${S.meta.tema === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div></div>
+    ${beallitva ? '<div class="card"><h2>Haladó</h2><button class="secondary" data-act="bUjratolt">Minden adat újratöltése a táblázatból</button><div class="sm muted">Csak akkor kell, ha valami nem stimmel. A küldésre váró tételek megmaradnak.</div></div>' : ''}
+    <div class="sm muted" style="text-align:center">Költségvetés · v${APP_VERZIO}</div>
+  </div>`;
+}
+function temaAlkalmaz() {
+  const r = document.documentElement;
+  r.classList.toggle('t-light', S.meta.tema === 'light');
+  r.classList.toggle('t-dark', S.meta.tema === 'dark');
+}
+
+// ------------------------------------------------------------------ események
+document.addEventListener('click', async (e) => {
+  const go = e.target.closest('[data-go]');
+  if (go) { if (go.dataset.go.startsWith('#/uj')) F = null; menj(go.dataset.go); return; }
+  const el = e.target.closest('[data-act],[data-tipus],[data-key],[data-kat],[data-nap],[data-itipus]');
+  if (!el) return;
+  const d = el.dataset;
+  if (d.tipus) { F.tipus = d.tipus; F.sugg = ''; if (d.tipus !== 'at') F.kat = topKategoriak(d.tipus, 1)[0] || ''; if (d.tipus === 'at') F.cel = ''; render(); return; }
+  if (d.key) {
+    if (d.key === 'del') F.osszeg = F.osszeg.slice(0, -1);
+    else if (d.key === ',') { if (!F.osszeg.includes(',')) F.osszeg = (F.osszeg || '0') + ','; }
+    else {
+      const [egesz, tized] = F.osszeg.split(',');
+      if (tized !== undefined) { if (tized.length < 2) F.osszeg += d.key; }
+      else if ((egesz + d.key).replace(/^0+/, '').length <= 9) F.osszeg = (F.osszeg + d.key).replace(/^0+(?=\d)/, '');
+    }
+    rogzitesFrissit(); return;
+  }
+  if (d.kat) { F.kat = d.kat; F.sugg = ''; rogzitesFrissit(); return; }
+  if (d.nap) { F.datum = d.nap; render(); return; }
+  if (d.itipus) { kiolvasIsm(); I.tipus = d.itipus; render(); return; }
+  switch (d.act) {
+    case 'tobbZseb': UI.tobbZseb = !UI.tobbZseb; render(); break;
+    case 'tobbNap': UI.listaNapok += 30; render(); break;
+    case 'riportRejtett': UI.riportRejtett = !UI.riportRejtett; render(); break;
+    case 'megse': F = null; if (history.length > 1) history.back(); else menj('#/'); break;
+    case 'rejtett': F.rejtett = !F.rejtett; rogzitesFrissit(); break;
+    case 'valSzamla': szamlaValaszto(F.tipus === 'at' ? 'Honnan' : 'Számla', null, (v) => { F.szamla = v; if (F.cel === v) F.cel = ''; F.huf = ''; render(); }); break;
+    case 'valCel': szamlaValaszto('Hová', F.szamla, (v) => { F.cel = v; F.celOsszeg = ''; render(); }); break;
+    case 'valKat': katValaszto(F.tipus, (v) => { F.kat = v; F.sugg = ''; rogzitesFrissit(); }); break;
+    case 'mentes': rogzitesMent(); break;
+    case 'torles':
+      if (confirm('Biztosan törlöd ezt a tételt?')) { await ment('Tetelek', Object.assign({}, F.eredeti, { torolve: true })); F = null; toast('Törölve'); if (history.length > 1) history.back(); else menj('#/'); }
+      break;
+    case 'iAktiv': kiolvasIsm(); I.aktiv = !I.aktiv; render(); break;
+    case 'iMentes': kiolvasIsm(); ismMent(); break;
+    case 'iTorles':
+      if (confirm('Biztosan törlöd ezt az ismétlődő tételt? A jövőben nem rögzül automatikusan.')) { await ment('Ismetlodo', Object.assign({}, S.Ismetlodo.get(I.id), { torolve: true, aktiv: false })); I = null; toast('Törölve'); menj('#/ism'); }
+      break;
+    case 'bMentes': {
+      let url = $('#bUrl').value.trim(), kulcs = $('#bKulcs').value.trim();
+      const sm = url.match(/#setup=(.+)$/);
+      if (sm) { try { const o = JSON.parse(atob(decodeURIComponent(sm[1]))); url = o.u; kulcs = o.k; } catch (err) { return toast('Hibás beállító link'); } }
+      if (!/^https:\/\/script\.google(usercontent)?\.com\//.test(url)) return toast('A cím egy script.google.com/…/exec link legyen.');
+      if (!kulcs || kulcs.length < 20) return toast('A kulcs túl rövid.');
+      await metaMent({ url, kulcs });
+      await szinkron();
+      render();
+      if (S.szinkronAllapot === 'idle') { toast('Kapcsolódva'); menj('#/'); }
+      break;
+    }
+    case 'bSzinkron': await szinkron(); render(); break;
+    case 'bLink': {
+      const link = location.origin + location.pathname + '#setup=' + encodeURIComponent(btoa(JSON.stringify({ u: S.meta.url, k: S.meta.kulcs })));
+      try { await navigator.clipboard.writeText(link); toast('Link másolva – küldd el a másik telefonra'); } catch (err) { prompt('Másold ki a linket:', link); }
+      break;
+    }
+    case 'bUjratolt':
+      if (confirm('Minden adat újratöltése a táblázatból? (A küldésre váró tételek megmaradnak.)')) {
+        for (const l of LAPOK) { S[l].clear(); await DB.clear(l); }
+        await metaMent({ since: 0 }); S.cache = null; await szinkron(true); render();
+      }
+      break;
+  }
+});
+function kiolvasIsm() { document.querySelectorAll('[data-i]').forEach((el) => { I[el.dataset.i] = el.value; }); }
+
+document.addEventListener('input', (e) => {
+  const t = e.target;
+  if (t.id === 'fMegj') {
+    F.megj = t.value;
+    const k = F.tipus !== 'at' ? javaslat(F.megj, F.tipus) : null;
+    if (k && elo(S.Kategoriak.get(k))) { F.kat = k; F.sugg = k; } else if (F.sugg) { F.sugg = ''; }
+    rogzitesFrissit();
+  } else if (t.id === 'fHuf') { F.huf = t.value.replace(/[^\d]/g, ''); const n = szamOlv(F.osszeg); const r = $('#fRate'); if (r && n && F.huf) r.value = (szamOlv(F.huf) / n).toFixed(2).replace('.', ','); $('#fAl').textContent = n ? `≈ ${ft(F.huf ? szamOlv(F.huf) : n * arfolyam(szamlaPn(F.szamla)))}` : ''; }
+  else if (t.id === 'fRate') { const n = szamOlv(F.osszeg), r = szamOlv(t.value); if (n && r) { F.huf = String(Math.round(n * r)); const h = $('#fHuf'); if (h) h.value = F.huf; $('#fAl').textContent = `≈ ${ft(n * r)}`; } }
+  else if (t.id === 'fCelOsszeg') { F.celOsszeg = t.value; }
+});
+document.addEventListener('change', async (e) => {
+  const t = e.target;
+  if (t.id === 'fDatum' && t.value) { F.datum = t.value; render(); }
+  else if (t.id === 'bTema') { await metaMent({ tema: t.value }); temaAlkalmaz(); }
+  else if (t.dataset && t.dataset.i && I) { I[t.dataset.i] = t.value; }
+});
+
+// ------------------------------------------------------------------ indulás
+window.addEventListener('hashchange', () => render());
+window.addEventListener('online', () => szinkron());
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') szinkron(); });
+
+(async function indul() {
+  await betolt();
+  temaAlkalmaz();
+  // beállító link: #setup=<base64 JSON {u,k}>
+  const m = location.hash.match(/^#setup=(.+)$/);
+  if (m) {
+    try {
+      const { u, k } = JSON.parse(atob(decodeURIComponent(m[1])));
+      if (u && k) { await metaMent({ url: u, kulcs: k }); toast('Beállítva'); }
+    } catch (err) { toast('Hibás beállító link'); }
+    history.replaceState(null, '', location.pathname + '#/');
+  }
+  if (!location.hash) history.replaceState(null, '', location.pathname + '#/');
+  render();
+  szinkron();
+  setInterval(() => { if (document.visibilityState === 'visible') szinkron(); }, 60000);
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('sw.js').catch(() => {});
+    let ujratoltve = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (!ujratoltve && !aktivSzerkesztes()) { ujratoltve = true; location.reload(); } });
+  }
+})();
