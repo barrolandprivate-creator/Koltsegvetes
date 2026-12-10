@@ -2,7 +2,7 @@
  * Offline-first: minden adat a telefonon (IndexedDB), a Google Sheet szinkron a háttérben fut.
  */
 'use strict';
-const APP_VERZIO = '1.0.3';
+const APP_VERZIO = '1.1.0';
 const LAPOK = ['Szamlak', 'Kategoriak', 'Tetelek', 'Ismetlodo'];
 const ALAP_ARFOLYAM = { HUF: 1, EUR: 369.6, USD: 339.3 };
 const CEL_MIN = 100000, CEL_MAX = 150000;
@@ -334,7 +334,7 @@ function javaslat(megj, tipus) {
 // ------------------------------------------------------------------ útvonalak
 let UI = { tobbZseb: false, listaNapok: 30, riportRejtett: false, zseb: '', utvonal: '' };
 let F = null;   // a rögzítő / szerkesztő űrlap állapota
-function aktivSzerkesztes() { const h = location.hash; return h.startsWith('#/uj') || h.startsWith('#/szerk') || h.startsWith('#/ism/') || h.startsWith('#/beallitas'); }
+function aktivSzerkesztes() { const h = location.hash; return h.startsWith('#/uj') || h.startsWith('#/szerk') || h.startsWith('#/ism/') || h.startsWith('#/beallitas') || h.startsWith('#/zseb') || h.startsWith('#/egyeztet/'); }
 function menj(hash) { if (location.hash === hash) render(); else location.hash = hash; }
 
 function render() {
@@ -350,6 +350,9 @@ function render() {
   else if (h === '#/beallitas') html = nezetBeallitas();
   else if (h === '#/ism') html = nezetIsmLista();
   else if (h.startsWith('#/ism/')) html = nezetIsmSzerk(decodeURIComponent(h.slice(6)));
+  else if (h === '#/zsebek') html = nezetZsebLista();
+  else if (h.startsWith('#/zseb/')) html = nezetZsebSzerk(decodeURIComponent(h.slice(7)));
+  else if (h.startsWith('#/egyeztet/')) html = nezetEgyeztet(decodeURIComponent(h.slice(11)));
   else html = nezetAttekintes();
   const ugyanaz = UI.utvonal === h;
   const gorg = ugyanaz ? [...app.querySelectorAll('.screen,.entryMid')].map((el) => el.scrollTop) : [];
@@ -410,7 +413,7 @@ function nezetAttekintes() {
   });
   const latszik = csop.filter((g) => g.bent).slice(0, 3), rejtett = csop.filter((g) => !latszik.includes(g));
   const csopHtml = (g) => `<div class="grp"><div class="grpH num"><span>${esc(g.nev)}</span><span>${g.sorok.some((s) => s.a.penznem !== 'HUF') ? '≈ ' : ''}${ft(g.ossz)}</span></div>
-    ${g.sorok.map(({ a, e }) => `<div class="acctRow num"><span>${esc(a.nev)}${a.osszesben ? '' : '<br><span class="sm muted">nincs az összesben</span>'}</span>
+    ${g.sorok.map(({ a, e }) => `<div class="acctRow num" data-szamla="${esc(a.id)}" role="button" tabindex="0"><span>${esc(a.nev)}${a.osszesben ? '' : '<br><span class="sm muted">nincs az összesben</span>'}</span>
       <span style="text-align:right"><b>${penz(e, a.penznem)}</b>${a.penznem !== 'HUF' ? `<br><span class="sm muted">≈ ${ft(e * arfolyam(a.penznem))}</span>` : ''}</span></div>`).join('')}</div>`;
   const utolso = c.tetelek.slice(0, 5);
   return `<div class="screen">
@@ -546,7 +549,8 @@ function ujUrlap(id) {
     };
   }
   const elso = szamlak()[0];
-  const szamla = S.meta.utolsoSzamla && S.Szamlak.get(S.meta.utolsoSzamla) && elo(S.Szamlak.get(S.meta.utolsoSzamla)) ? S.meta.utolsoSzamla : (elso ? elso.id : '');
+  const usz = S.meta.utolsoSzamla && S.Szamlak.get(S.meta.utolsoSzamla);
+  const szamla = usz && elo(usz) && !usz.archivalt ? usz.id : (elso ? elso.id : '');
   return { mod: 'uj', id: ujId('T'), tipus: 'ki', osszeg: '', szamla, cel: '', celOsszeg: '', kat: topKategoriak('ki', 1)[0] || '', datum: maISO(), ido: idoMost(), megj: '', rejtett: false, huf: '', ism: '', sugg: '' };
 }
 const szamOlv = (s) => { const n = parseFloat(String(s || '').replace(/\s/g, '').replace(',', '.')); return isNaN(n) ? 0 : n; };
@@ -748,6 +752,118 @@ async function ismMent() {
   menj('#/ism');
 }
 
+// ------------------------------------------------------------------ Zsebek
+let Z = null;   // zseb űrlap állapota
+function nezetZsebLista() {
+  const c = szamit();
+  const mind = [...S.Szamlak.values()].filter(elo).sort((a, b) => a.sorrend - b.sorrend);
+  const sor = (a) => `<button class="txRow" data-go="#/zseb/${encodeURIComponent(a.id)}"><span class="l"><span class="t">${esc(a.nev)}</span>
+      <span class="s">${esc(a.csoport || '')} · ${esc(a.penznem)}${a.osszesben ? '' : ' · nincs az összesben'}</span></span>
+      <span class="a num">${penz(c.egyenleg.get(a.id) || 0, a.penznem)}</span></button>`;
+  const aktiv = mind.filter((a) => !a.archivalt), arch = mind.filter((a) => a.archivalt);
+  return `<div class="screen noTab">
+    <div class="navbar"><button class="linkbtn l" data-go="#/beallitas">${ICON.back}Beállítások</button><span class="ttl">Zsebek</span><button class="linkbtn r" data-go="#/zseb/uj">Új</button></div>
+    <div class="sm muted" style="margin:4px 4px 10px;font-size:13px">Koppints egy zsebre a szerkesztéshez. Az egyenleget az Áttekintésben, a zsebre koppintva tudod egyeztetni.</div>
+    <div class="card">${aktiv.map(sor).join('') || '<div class="empty">Nincs zseb.</div>'}</div>
+    ${arch.length ? `<div class="card"><h2>Archivált</h2>${arch.map(sor).join('')}</div>` : ''}
+  </div>`;
+}
+function nezetZsebSzerk(id) {
+  const uj = id === 'uj';
+  if (!Z || Z.id !== id) {
+    const a = !uj && S.Szamlak.get(id);
+    Z = a ? { id, nev: a.nev, csoport: a.csoport || '', penznem: a.penznem, kezdo: '', osszesben: !!a.osszesben, archivalt: !!a.archivalt }
+      : { id: 'uj', nev: '', csoport: '', penznem: 'HUF', kezdo: '', osszesben: true, archivalt: false };
+  }
+  const vanTetel = !uj && [...S.Tetelek.values()].some((t) => elo(t) && (t.szamla === id || t.cel_szamla === id));
+  const csoportok = [...new Set([...S.Szamlak.values()].filter((a) => elo(a) && !a.archivalt && a.csoport).map((a) => a.csoport))];
+  const sw = (act, on, cim) => `<button class="switch ${on ? 'on' : ''}" role="switch" aria-checked="${on}" data-act="${act}" style="justify-content:space-between;width:100%;padding:0 4px"><span>${cim}</span><span class="tr"><span class="kn"></span></span></button>`;
+  return `<div class="screen noTab stack">
+    <div class="navbar"><button class="linkbtn l" data-act="zMegse">Mégse</button><span class="ttl">${uj ? 'Új zseb' : 'Zseb'}</span><span></span></div>
+    <div class="field"><label for="zNev">Név</label><input id="zNev" data-z="nev" autocomplete="off" value="${esc(Z.nev)}" placeholder="pl. Revolut megtakarítás" style="text-align:right"></div>
+    <div class="field"><label for="zCsop">Csoport</label><input id="zCsop" data-z="csoport" list="zCsopLista" autocomplete="off" value="${esc(Z.csoport)}" placeholder="pl. Roli" style="text-align:right">
+      <datalist id="zCsopLista">${csoportok.map((g) => `<option value="${esc(g)}">`).join('')}</datalist></div>
+    <div class="field"><label for="zPn">Pénznem</label><select id="zPn" data-z="penznem" ${vanTetel ? 'disabled' : ''}>${['HUF', 'EUR', 'USD'].map((p) => `<option ${Z.penznem === p ? 'selected' : ''}>${p}</option>`).join('')}</select></div>
+    ${uj ? `<div class="field"><label for="zKezdo">Nyitó egyenleg</label><input id="zKezdo" data-z="kezdo" inputmode="decimal" autocomplete="off" value="${esc(Z.kezdo)}" placeholder="0" style="text-align:right"><button class="linkbtn" data-act="elojel" data-mezo="zKezdo" aria-label="Előjel váltása">±</button></div>` : ''}
+    ${sw('zOssz', Z.osszesben, 'Beleszámít az Összes pénzbe')}
+    ${uj ? '' : sw('zArch', Z.archivalt, 'Archivált (elrejtve)')}
+    <button class="primary" data-act="zMentes">Mentés</button>
+    <div class="sm muted">${uj ? 'A csoport alapján kerül az Áttekintésben a többi zseb mellé. ' : ''}${vanTetel ? 'A pénznem nem módosítható, mert már vannak tételei. ' : ''}${uj ? '' : 'Az egyenleget az Áttekintésben, a zsebre koppintva tudod egyeztetni. '}Az archivált zseb eltűnik az Áttekintésből és a választókból, a tételei megmaradnak.</div>
+  </div>`;
+}
+function kiolvasZseb() { document.querySelectorAll('[data-z]').forEach((el) => { Z[el.dataset.z] = el.value; }); }
+async function zsebMent() {
+  const nev = (Z.nev || '').trim();
+  if (!nev) return toast('Adj nevet a zsebnek.');
+  if ([...S.Szamlak.values()].some((a) => elo(a) && a.id !== Z.id && a.nev.trim().toLowerCase() === nev.toLowerCase())) return toast('Már van ilyen nevű zseb.');
+  const uj = Z.id === 'uj', regi = uj ? {} : S.Szamlak.get(Z.id);
+  if (!uj && Z.archivalt && !regi.archivalt) {
+    const e = szamit().egyenleg.get(Z.id) || 0;
+    if (Math.abs(e) >= 0.5 && !confirm(`A zseb egyenlege ${penz(e, regi.penznem)}. Archiválva ez kimarad az Összes pénzből. Archiválod?`)) return;
+  }
+  const rec = Object.assign({}, regi, { id: uj ? ujId('A') : Z.id, nev, csoport: (Z.csoport || '').trim() || 'Egyéb', penznem: Z.penznem, osszesben: !!Z.osszesben, archivalt: !!Z.archivalt, torolve: false });
+  if (uj) {
+    rec.kezdo = szamOlv(Z.kezdo);
+    rec.sorrend = Math.max(0, ...[...S.Szamlak.values()].map((a) => Number(a.sorrend) || 0)) + 1;
+  }
+  await ment('Szamlak', rec);
+  Z = null;
+  toast('Mentve');
+  if (history.length > 1) history.back(); else menj('#/zsebek');
+}
+
+// ------------------------------------------------------------------ Egyenleg-egyeztetés
+const KORR = { ki: { id: 'KNAKI', szulo: 'K10' }, be: { id: 'KNABE', szulo: 'K14' } };
+async function korrKategoria(tipus) {
+  const k = KORR[tipus], van = S.Kategoriak.get(k.id);
+  if (van && elo(van)) return k.id;
+  const szulo = elo(S.Kategoriak.get(k.szulo)) ? k.szulo : '';
+  const sorrend = Math.max(0, ...[...S.Kategoriak.values()].filter((x) => x.szulo === szulo).map((x) => Number(x.sorrend) || 0)) + 1;
+  await ment('Kategoriak', Object.assign({}, van || {}, { id: k.id, nev: 'Nem azonosított', tipus, szulo, sorrend, torolve: false }));
+  return k.id;
+}
+let E = null;   // egyeztetés állapota
+function nezetEgyeztet(id) {
+  const a = S.Szamlak.get(id);
+  if (!elo(a)) return `<div class="screen noTab"><div class="navbar"><button class="linkbtn l" data-go="#/">${ICON.back}Áttekintés</button><span class="ttl">Egyeztetés</span><span></span></div><div class="empty">Nincs ilyen zseb.</div></div>`;
+  if (!E || E.id !== id) E = { id, valos: '' };
+  const e = szamit().egyenleg.get(id) || 0;
+  return `<div class="screen noTab stack">
+    <div class="navbar"><button class="linkbtn l" data-act="vissza">${ICON.back}Vissza</button><span class="ttl">Egyeztetés</span><span></span></div>
+    <div class="card" style="gap:4px"><div class="lbl">${esc(a.nev)} · egyenleg az appban</div><div class="big num">${penz(e, a.penznem)}</div>${a.penznem !== 'HUF' ? `<div class="sm muted num">≈ ${ft(e * arfolyam(a.penznem))}</div>` : ''}</div>
+    <div class="field"><label for="eValos">Valós egyenleg</label><input id="eValos" inputmode="decimal" autocomplete="off" value="${esc(E.valos)}" placeholder="0" style="text-align:right"><button class="linkbtn" data-act="elojel" data-mezo="eValos" aria-label="Előjel váltása">±</button></div>
+    <div class="num" id="eKul" style="margin:0 4px;font-size:14px">${egyeztetSzoveg()}</div>
+    <button class="primary" data-act="eMentes">Korrekció rögzítése</button>
+    <div class="sm muted" style="margin:0 4px">A különbözet „Nem azonosított” kategóriával kerül be: kiadásként, ha kevesebb a pénz, bevételként, ha több. A havi riportban is megjelenik.</div>
+    <button class="secondary" data-act="eTetelek">A zseb tételei</button>
+    <button class="secondary" data-act="eSzerk">Zseb szerkesztése</button>
+  </div>`;
+}
+function egyeztetKul() {
+  const v = String(E.valos || '').trim();
+  if (!v || v === '-') return null;
+  const k = szamOlv(v) - (szamit().egyenleg.get(E.id) || 0);
+  return szamlaPn(E.id) === 'HUF' ? Math.round(k) : Math.round(k * 100) / 100;
+}
+function egyeztetSzoveg() {
+  const k = egyeztetKul();
+  if (k === null) return '<span class="muted">Írd be, mennyi pénz van valójában a zsebben.</span>';
+  if (k === 0) return '<span class="pos">Egyezik, nincs teendő.</span>';
+  return `Különbözet: <b class="${k < 0 ? 'neg' : 'pos'}">${penz(k, szamlaPn(E.id), true)}</b> <span class="muted">→ ${k < 0 ? 'kiadás' : 'bevétel'}</span>`;
+}
+async function egyeztetMent() {
+  const k = egyeztetKul();
+  if (k === null) return toast('Írd be a valós egyenleget.');
+  if (k === 0) return toast('Egyezik, nincs mit rögzíteni.');
+  const tipus = k < 0 ? 'ki' : 'be', n = Math.abs(k), pn = szamlaPn(E.id);
+  const kat = await korrKategoria(tipus);
+  await ment('Tetelek', { id: ujId('T'), datum: maISO() + 'T' + idoMost(), tipus, osszeg: n, szamla: E.id, cel_szamla: '', cel_osszeg: '', kategoria: kat,
+    megjegyzes: 'Egyenleg-egyeztetés', huf: Math.round(n * arfolyam(pn)), rejtett: false, ismetlodo: '', torolve: false });
+  E = null;
+  toast('Korrekció rögzítve');
+  if (history.length > 1) history.back(); else menj('#/');
+}
+
 // ------------------------------------------------------------------ Beállítások
 function nezetBeallitas() {
   const beallitva = S.meta.url && S.meta.kulcs;
@@ -765,7 +881,7 @@ function nezetBeallitas() {
       ${S.szinkronHiba ? `<div class="sm neg">Hiba: ${esc(S.szinkronHiba)}</div>` : ''}
       ${beallitva ? '<button class="secondary" data-act="bSzinkron">Szinkron most</button><button class="secondary" data-act="bLink">Beállító link másolása a másik telefonhoz</button>' : ''}
     </div>
-    ${beallitva ? `<div class="card"><h2>Ismétlődő tételek</h2><button class="secondary" data-go="#/ism">${ICON.repeat}&nbsp;Ismétlődő tételek kezelése</button></div>` : ''}
+    ${beallitva ? `<div class="card"><h2>Kezelés</h2><button class="secondary" data-go="#/zsebek">Zsebek kezelése</button><button class="secondary" data-go="#/ism">${ICON.repeat}&nbsp;Ismétlődő tételek kezelése</button></div>` : ''}
     <div class="card"><h2>Megjelenés</h2>
       <div class="field"><label for="bTema">Téma</label><select id="bTema">${[['auto', 'Telefon szerint'], ['light', 'Világos'], ['dark', 'Sötét']].map(([v, l]) => `<option value="${v}" ${S.meta.tema === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div></div>
     ${beallitva ? '<div class="card"><h2>Haladó</h2><button class="secondary" data-act="bUjratolt">Minden adat újratöltése a táblázatból</button><div class="sm muted">Csak akkor kell, ha valami nem stimmel. A küldésre váró tételek megmaradnak.</div></div>' : ''}
@@ -781,7 +897,9 @@ function temaAlkalmaz() {
 // ------------------------------------------------------------------ események
 document.addEventListener('click', async (e) => {
   const go = e.target.closest('[data-go]');
-  if (go) { if (go.dataset.go.startsWith('#/uj')) F = null; menj(go.dataset.go); return; }
+  if (go) { if (go.dataset.go.startsWith('#/uj')) F = null; if (go.dataset.go.startsWith('#/zseb/')) Z = null; menj(go.dataset.go); return; }
+  const szr = e.target.closest('[data-szamla]');
+  if (szr) { E = null; menj('#/egyeztet/' + encodeURIComponent(szr.dataset.szamla)); return; }
   const el = e.target.closest('[data-act],[data-tipus],[data-key],[data-kat],[data-nap],[data-itipus],[data-zseb]');
   if (!el) return;
   const d = el.dataset;
@@ -814,6 +932,19 @@ document.addEventListener('click', async (e) => {
       if (confirm('Biztosan törlöd ezt a tételt?')) { await ment('Tetelek', Object.assign({}, F.eredeti, { torolve: true })); F = null; toast('Törölve'); if (history.length > 1) history.back(); else menj('#/'); }
       break;
     case 'iAktiv': kiolvasIsm(); I.aktiv = !I.aktiv; render(); break;
+    case 'zOssz': kiolvasZseb(); Z.osszesben = !Z.osszesben; render(); break;
+    case 'zArch': kiolvasZseb(); Z.archivalt = !Z.archivalt; render(); break;
+    case 'zMentes': kiolvasZseb(); zsebMent(); break;
+    case 'zMegse': Z = null; if (history.length > 1) history.back(); else menj('#/zsebek'); break;
+    case 'vissza': E = null; if (history.length > 1) history.back(); else menj('#/'); break;
+    case 'eMentes': egyeztetMent(); break;
+    case 'eTetelek': UI.zseb = E.id; menj('#/tetelek'); break;
+    case 'eSzerk': Z = null; menj('#/zseb/' + encodeURIComponent(E.id)); break;
+    case 'elojel': {
+      const inp = $('#' + d.mezo); if (!inp) break;
+      const v = inp.value.trim(); inp.value = v.startsWith('-') ? v.slice(1) : '-' + v;
+      inp.dispatchEvent(new Event('input', { bubbles: true })); break;
+    }
     case 'iMentes': kiolvasIsm(); ismMent(); break;
     case 'iTorles':
       if (confirm('Biztosan törlöd ezt az ismétlődő tételt? A jövőben nem rögzül automatikusan.')) { await ment('Ismetlodo', Object.assign({}, S.Ismetlodo.get(I.id), { torolve: true, aktiv: false })); I = null; toast('Törölve'); menj('#/ism'); }
@@ -856,18 +987,23 @@ document.addEventListener('input', (e) => {
   } else if (t.id === 'fHuf') { F.huf = t.value.replace(/[^\d]/g, ''); const n = szamOlv(F.osszeg); const r = $('#fRate'); if (r && n && F.huf) r.value = (szamOlv(F.huf) / n).toFixed(2).replace('.', ','); $('#fAl').textContent = n ? `≈ ${ft(F.huf ? szamOlv(F.huf) : n * arfolyam(szamlaPn(F.szamla)))}` : ''; }
   else if (t.id === 'fRate') { const n = szamOlv(F.osszeg), r = szamOlv(t.value); if (n && r) { F.huf = String(Math.round(n * r)); const h = $('#fHuf'); if (h) h.value = F.huf; $('#fAl').textContent = `≈ ${ft(n * r)}`; } }
   else if (t.id === 'fCelOsszeg') { F.celOsszeg = t.value; }
+  else if (t.id === 'eValos' && E) { E.valos = t.value; const k = $('#eKul'); if (k) k.innerHTML = egyeztetSzoveg(); }
+  else if (t.dataset && t.dataset.z && Z) { Z[t.dataset.z] = t.value; }
 });
 document.addEventListener('change', async (e) => {
   const t = e.target;
   if (t.id === 'fDatum' && t.value) { F.datum = t.value; render(); }
   else if (t.id === 'bTema') { await metaMent({ tema: t.value }); temaAlkalmaz(); }
   else if (t.dataset && t.dataset.i && I) { I[t.dataset.i] = t.value; }
+  else if (t.dataset && t.dataset.z && Z) { Z[t.dataset.z] = t.value; }
 });
 
 // ------------------------------------------------------------------ indulás
-window.addEventListener('hashchange', () => render());
+let frissitesVar = false;   // új verzió érkezett szerkesztés közben: a következő képernyőváltáskor tölt újra
+window.addEventListener('hashchange', () => { if (frissitesVar && !aktivSzerkesztes()) { location.reload(); return; } render(); });
+function frissitesKeres() { if ('serviceWorker' in navigator) navigator.serviceWorker.getRegistration().then((r) => r && r.update()).catch(() => {}); }
 window.addEventListener('online', () => szinkron());
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') szinkron(); });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { szinkron(); frissitesKeres(); } });
 
 (async function indul() {
   await betolt();
@@ -888,6 +1024,10 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register('sw.js').catch(() => {});
     let ujratoltve = false;
-    navigator.serviceWorker.addEventListener('controllerchange', () => { if (!ujratoltve && !aktivSzerkesztes()) { ujratoltve = true; location.reload(); } });
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (ujratoltve) return;
+      if (aktivSzerkesztes()) { frissitesVar = true; return; }
+      ujratoltve = true; location.reload();
+    });
   }
 })();

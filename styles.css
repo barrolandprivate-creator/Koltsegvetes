@@ -77,6 +77,9 @@ a { color: var(--accent); text-decoration: none; }
 .grpH { display: flex; justify-content: space-between; font-size: 11px; font-weight: 600; letter-spacing: 0.06em; color: var(--muted); text-transform: uppercase; }
 .acctRow { display: flex; justify-content: space-between; align-items: flex-start; font-size: 15px; }
 .acctRow b { font-weight: 600; }
+.acctRow[data-szamla] { cursor: pointer; border-radius: 8px; -webkit-tap-highlight-color: transparent; }
+.acctRow[data-szamla]:active { background: var(--sep); }
+.field .linkbtn { flex: none; font-size: 18px; padding: 0 2px 0 6px; }
 .txRow { display: flex; justify-content: space-between; align-items: center; gap: 12px; width: 100%; text-align: left; background: none; border: 0; padding: 10px 0 0; border-top: 1px solid var(--sep); color: var(--text); }
 .txRow:first-of-type { border-top: 0; padding-top: 0; }
 .txRow .t { font-size: 15px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
