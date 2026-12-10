@@ -2,7 +2,7 @@
  * Offline-first: minden adat a telefonon (IndexedDB), a Google Sheet szinkron a háttérben fut.
  */
 'use strict';
-const APP_VERZIO = '1.0.2';
+const APP_VERZIO = '1.0.3';
 const LAPOK = ['Szamlak', 'Kategoriak', 'Tetelek', 'Ismetlodo'];
 const ALAP_ARFOLYAM = { HUF: 1, EUR: 369.6, USD: 339.3 };
 const CEL_MIN = 100000, CEL_MAX = 150000;

@@ -1,10 +1,10 @@
 // Service worker: az app fájljait a telefonon tárolja, így térerő nélkül is azonnal indul.
 // Új kiadásnál a VERZIO változik, a telefon a következő indításkor frissít.
-const VERZIO = 'kv-1.0.2';
+const VERZIO = 'kv-1.0.3';
 const FAJLOK = ['./', 'index.html', 'styles.css', 'app.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png'];
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(VERZIO).then((c) => c.addAll(FAJLOK)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(VERZIO).then((c) => c.addAll(FAJLOK.map((u) => new Request(u, { cache: 'reload' }))))   // mindig a szerverről, nem a böngésző gyorsítótárából.then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (e) => {
