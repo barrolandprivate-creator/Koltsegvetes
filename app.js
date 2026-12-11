@@ -2,10 +2,16 @@
  * Offline-first: minden adat a telefonon (IndexedDB), a Google Sheet szinkron a háttérben fut.
  */
 'use strict';
-const APP_VERZIO = '1.2.1';
+const APP_VERZIO = '1.2.2';
 const LAPOK = ['Szamlak', 'Kategoriak', 'Tetelek', 'Ismetlodo'];
 const ALAP_ARFOLYAM = { HUF: 1, EUR: 369.6, USD: 339.3 };
 const CEL_MIN = 100000, CEL_MAX = 150000;
+/** Megtakarítási cél állapota: mínusz = piros, plusz de cél alatt = narancs, célban vagy felette = zöld. */
+function celAllapot(v) {
+  if (v < 0) return { cls: 'neg', szin: 'var(--neg)', cimke: 'Mínuszban' };
+  if (v < CEL_MIN) return { cls: 'warn', szin: 'var(--warn)', cimke: 'Cél alatt' };
+  return { cls: 'pos', szin: 'var(--pos)', cimke: v <= CEL_MAX ? 'Cél elérve' : 'Cél felett' };
+}
 const HONAP = ['jan.', 'febr.', 'márc.', 'ápr.', 'máj.', 'jún.', 'júl.', 'aug.', 'szept.', 'okt.', 'nov.', 'dec.'];
 const HONAP_NEV = ['január', 'február', 'március', 'április', 'május', 'június', 'július', 'augusztus', 'szeptember', 'október', 'november', 'december'];
 const NAP_ROVID = ['v', 'h', 'k', 'sze', 'cs', 'p', 'szo'];
@@ -404,7 +410,7 @@ function nezetAttekintes() {
   // cél
   const cel = celElorejelzes();
   const v = cel.varhato, poz = (x) => Math.max(0, Math.min(100, ((x + 300000) / 600000) * 100));
-  const celBadge = v < CEL_MIN ? '<span class="badge neg">Cél alatt</span>' : v <= CEL_MAX ? '<span class="badge pos">Célban</span>' : '<span class="badge pos">Cél felett</span>';
+  const ca = celAllapot(v), celBadge = `<span class="badge ${ca.cls}">${ca.cimke}</span>`;
   // zsebek
   const csop = [];
   szamlak().forEach((a) => {
@@ -432,9 +438,9 @@ function nezetAttekintes() {
         <div class="divL"><div class="sm muted">Egyenleg</div><div class="v ${e0 >= 0 ? 'pos' : 'neg'}" style="font-weight:700">${szam(e0, true)}</div></div></div>
       <div class="sm muted num sepT">${HONAP_NEV[Number(m1.slice(5)) - 1][0].toUpperCase() + HONAP_NEV[Number(m1.slice(5)) - 1].slice(1)}: <span class="pos">${szam(h1.be, true)}</span> · <span class="neg">${szam(-h1.ki, true)}</span> · <span class="${e1 >= 0 ? 'pos' : 'neg'}" style="font-weight:600">${szam(e1, true)}</span></div></div>
     <div class="card"><div class="row"><h2>Megtakarítási cél</h2>${celBadge}</div>
-      <div class="rowb" style="justify-content:flex-start;gap:8px"><span class="num ${v >= CEL_MIN ? 'pos' : 'neg'}" style="font-size:28px;font-weight:700">${ezer(v, true)} Ft</span><span class="sm muted" style="font-size:13px">várható hó végén</span></div>
+      <div class="rowb" style="justify-content:flex-start;gap:8px"><span class="num ${ca.cls}" style="font-size:28px;font-weight:700">${ezer(v, true)} Ft</span><span class="sm muted" style="font-size:13px">várható hó végén</span></div>
       <div class="scale"><div class="band" style="left:${poz(CEL_MIN)}%;width:${poz(CEL_MAX) - poz(CEL_MIN)}%"></div><div class="zero" style="left:50%"></div>
-        <div class="mk" style="left:${poz(v)}%;background:${v >= CEL_MIN ? 'var(--pos)' : 'var(--neg)'}"></div></div>
+        <div class="mk" style="left:${poz(v)}%;background:${ca.szin}"></div></div>
       <div class="scaleL num"><span style="left:0">−300 e</span><span style="left:50%;transform:translateX(-50%)">0</span><span class="pos" style="left:${(poz(CEL_MIN) + poz(CEL_MAX)) / 2}%;transform:translateX(-50%);font-weight:600">cél: +100–150 e</span><span style="right:0">+300 e</span></div>
       <div style="font-size:13px;line-height:1.45;color:var(--text2)">${datumRovid(maISO())[0].toUpperCase() + datumRovid(maISO()).slice(1, -1)}-ig ${ezer(cel.eddig)} Ft ment el. Tavaly ilyenkor (${cel.tavalyCim}) ${ezer(cel.tavalyNapig)} Ft-nál tartott a költés.</div></div>
     <div class="card" style="gap:14px"><h2>Zsebek</h2>
@@ -549,10 +555,10 @@ function riportCel(W) {
   const pAtl = [], pAkt = [], pVarh = [];
   for (let d = 1; d <= utolso; d++) { pAtl.push([x(d), yf(tav[d])]); if (d <= nap) pAkt.push([x(d), yf(akt[d])]); if (d >= nap) pVarh.push([x(d), yf(varh(d))]); }
   const v = cel.varhato;
-  const badge = v < CEL_MIN ? '<span class="badge neg">Cél alatt</span>' : v <= CEL_MAX ? '<span class="badge pos">Célban</span>' : '<span class="badge pos">Cél felett</span>';
+  const ca = celAllapot(v), badge = `<span class="badge ${ca.cls}">${ca.cimke}</span>`;
   const hNev = HONAP_NEV[m0];
   return `<div class="card"><div class="row"><h2>Megtakarítási cél – ${hNev}</h2>${badge}</div>
-    <div class="rowb" style="justify-content:flex-start;gap:8px;flex-wrap:wrap"><span class="num ${v >= CEL_MIN ? 'pos' : 'neg'}" style="font-size:26px;font-weight:700">${ezer(v, true)} Ft</span><span class="sm muted">várható hó végén · cél: <b class="pos">+100–150 e</b></span></div>
+    <div class="rowb" style="justify-content:flex-start;gap:8px;flex-wrap:wrap"><span class="num ${ca.cls}" style="font-size:26px;font-weight:700">${ezer(v, true)} Ft</span><span class="sm muted">várható hó végén · cél: <b class="pos">+100–150 e</b></span></div>
     <svg class="cx" width="${W}" height="${H + 22}" viewBox="0 0 ${W} ${H + 22}" role="img" aria-label="Halmozott havi kiadás a tavalyi ugyanazon hónaphoz képest">
       ${racs(0, max, W, yf)}<line x1="0" y1="${H}" x2="${W}" y2="${H}" class="ax"/>
       <path d="${utvonal(pAtl)}" class="ln-atl"/>
