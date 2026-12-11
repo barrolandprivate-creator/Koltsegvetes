@@ -2,7 +2,7 @@
  * Offline-first: minden adat a telefonon (IndexedDB), a Google Sheet szinkron a háttérben fut.
  */
 'use strict';
-const APP_VERZIO = '1.2.0';
+const APP_VERZIO = '1.2.1';
 const LAPOK = ['Szamlak', 'Kategoriak', 'Tetelek', 'Ismetlodo'];
 const ALAP_ARFOLYAM = { HUF: 1, EUR: 369.6, USD: 339.3 };
 const CEL_MIN = 100000, CEL_MAX = 150000;
@@ -276,27 +276,24 @@ function trend() {
 
 function honapKulcs(eltol = 0) { const d = new Date(); const x = new Date(d.getFullYear(), d.getMonth() + eltol, 1); return `${x.getFullYear()}-${pad(x.getMonth() + 1)}`; }
 
-/** Megtakarítási cél: az aktuális hónap halmozott kiadása az utolsó 6 teljes hónap átlagos görbéjéhez mérve. */
+/** Megtakarítási cél: az aktuális hónap a tavalyi ugyanazon hónaphoz mérve (kiadási görbe és bevétel is). */
 function celElorejelzes() {
   const c = szamit();
-  const nap = new Date().getDate();
-  const honapok = [1, 2, 3, 4, 5, 6].map((i) => honapKulcs(-i));
-  const gorbe = honapok.map(() => new Array(32).fill(0));
-  let bevOssz = 0, eddig = 0;
-  const most = honapKulcs(0);
+  const most = new Date(), nap = most.getDate(), utolso = new Date(most.getFullYear(), most.getMonth() + 1, 0).getDate();
+  const mk = honapKulcs(0), tk = honapKulcs(-12);
+  const tavNapi = new Array(32).fill(0), aktNapi = new Array(32).fill(0);
+  let bevTavaly = 0;
   c.tetelek.forEach((t) => {
     if (t.rejtett || t.tipus === 'at') return;
     const m = t.datum.slice(0, 7), d = Number(t.datum.slice(8, 10));
-    const hi = honapok.indexOf(m);
-    if (hi >= 0) { if (t.tipus === 'ki') gorbe[hi][d] += tetelHuf(t); else bevOssz += tetelHuf(t); }
-    if (m === most && t.tipus === 'ki') eddig += tetelHuf(t);
+    if (m === tk) { if (t.tipus === 'ki') tavNapi[d] += tetelHuf(t); else bevTavaly += tetelHuf(t); }
+    else if (m === mk && t.tipus === 'ki') aktNapi[d] += tetelHuf(t);
   });
-  const halmoz = gorbe.map((g) => { let s = 0; return g.map((v) => (s += v)); });
-  const atlagNapig = halmoz.reduce((s, g) => s + g[Math.min(nap, 31)], 0) / 6;
-  const atlagOssz = halmoz.reduce((s, g) => s + g[31], 0) / 6;
-  const bevAtlag = bevOssz / 6;
-  const varhatoKiadas = eddig + Math.max(0, atlagOssz - atlagNapig);
-  return { nap, eddig, atlagNapig, bevAtlag, varhatoKiadas, varhato: bevAtlag - varhatoKiadas };
+  const tav = [0], akt = [0];
+  for (let d = 1; d <= 31; d++) { tav[d] = tav[d - 1] + tavNapi[d]; akt[d] = akt[d - 1] + aktNapi[d]; }
+  const eddig = akt[nap], tavalyNapig = tav[nap];
+  const varhatoKiadas = eddig + Math.max(0, tav[31] - tavalyNapig);
+  return { nap, utolso, eddig, tavalyNapig, bevTavaly, varhatoKiadas, varhato: bevTavaly - varhatoKiadas, tav, akt, tavalyCim: `${tk.slice(0, 4)}. ${HONAP_NEV[Number(tk.slice(5)) - 1]}` };
 }
 
 function topKategoriak(tipus, n) {
@@ -439,7 +436,7 @@ function nezetAttekintes() {
       <div class="scale"><div class="band" style="left:${poz(CEL_MIN)}%;width:${poz(CEL_MAX) - poz(CEL_MIN)}%"></div><div class="zero" style="left:50%"></div>
         <div class="mk" style="left:${poz(v)}%;background:${v >= CEL_MIN ? 'var(--pos)' : 'var(--neg)'}"></div></div>
       <div class="scaleL num"><span style="left:0">−300 e</span><span style="left:50%;transform:translateX(-50%)">0</span><span class="pos" style="left:${(poz(CEL_MIN) + poz(CEL_MAX)) / 2}%;transform:translateX(-50%);font-weight:600">cél: +100–150 e</span><span style="right:0">+300 e</span></div>
-      <div style="font-size:13px;line-height:1.45;color:var(--text2)">${datumRovid(maISO())[0].toUpperCase() + datumRovid(maISO()).slice(1, -1)}-ig ${ezer(cel.eddig)} Ft ment el. Egy átlagos hónapban (utolsó 6 hó) ilyenkor ${ezer(cel.atlagNapig)} Ft tart a költés.</div></div>
+      <div style="font-size:13px;line-height:1.45;color:var(--text2)">${datumRovid(maISO())[0].toUpperCase() + datumRovid(maISO()).slice(1, -1)}-ig ${ezer(cel.eddig)} Ft ment el. Tavaly ilyenkor (${cel.tavalyCim}) ${ezer(cel.tavalyNapig)} Ft-nál tartott a költés.</div></div>
     <div class="card" style="gap:14px"><h2>Zsebek</h2>
       ${latszik.map(csopHtml).join('')}
       ${UI.tobbZseb ? rejtett.map(csopHtml).join('') : ''}
@@ -543,41 +540,29 @@ function racs(min, max, W, yf) {
   return out.join('');
 }
 
-/** Megtakarítási cél grafikon: halmozott havi kiadás, az utolsó 6 hónap átlagos görbéjével. */
+/** Megtakarítási cél grafikon: halmozott havi kiadás a tavalyi ugyanazon hónap görbéjével. */
 function riportCel(W) {
-  const c = szamit(), cel = celElorejelzes();
-  const most = new Date(), y0 = most.getFullYear(), m0 = most.getMonth(), nap = most.getDate();
-  const utolso = new Date(y0, m0 + 1, 0).getDate();
-  const honapok = [1, 2, 3, 4, 5, 6].map((i) => honapKulcs(-i)), mk = honapKulcs(0);
-  const napi = honapok.map(() => new Array(32).fill(0)), aktualis = new Array(32).fill(0);
-  c.tetelek.forEach((t) => {
-    if (t.rejtett || t.tipus !== 'ki') return;
-    const m = t.datum.slice(0, 7), d = Number(t.datum.slice(8, 10)), hi = honapok.indexOf(m);
-    if (hi >= 0) napi[hi][d] += tetelHuf(t); else if (m === mk) aktualis[d] += tetelHuf(t);
-  });
-  const atl = new Array(32).fill(0);
-  napi.forEach((g) => { let s = 0; for (let d = 1; d <= 31; d++) { s += g[d]; atl[d] += s / 6; } });
-  const akt = [0]; for (let d = 1; d <= 31; d++) akt[d] = akt[d - 1] + aktualis[d];
-  const varh = (d) => akt[nap] + Math.max(0, atl[d] - atl[nap]);
-  const H = 140, max = Math.max(1, atl[utolso], varh(utolso), akt[nap]) * 1.08;
+  const cel = celElorejelzes(), { nap, utolso, tav, akt } = cel, m0 = new Date().getMonth();
+  const varh = (d) => akt[nap] + Math.max(0, tav[d] - tav[nap]);
+  const H = 140, max = Math.max(1, tav[utolso], varh(utolso), akt[nap]) * 1.08;
   const x = (d) => ((d - 1) / Math.max(1, utolso - 1)) * W, yf = (v) => H - (v / max) * (H - 8);
   const pAtl = [], pAkt = [], pVarh = [];
-  for (let d = 1; d <= utolso; d++) { pAtl.push([x(d), yf(atl[d])]); if (d <= nap) pAkt.push([x(d), yf(akt[d])]); if (d >= nap) pVarh.push([x(d), yf(varh(d))]); }
+  for (let d = 1; d <= utolso; d++) { pAtl.push([x(d), yf(tav[d])]); if (d <= nap) pAkt.push([x(d), yf(akt[d])]); if (d >= nap) pVarh.push([x(d), yf(varh(d))]); }
   const v = cel.varhato;
   const badge = v < CEL_MIN ? '<span class="badge neg">Cél alatt</span>' : v <= CEL_MAX ? '<span class="badge pos">Célban</span>' : '<span class="badge pos">Cél felett</span>';
-  const hNev = HONAP_NEV[m0], h1 = Number(honapok[5].slice(5)) - 1, h6 = Number(honapok[0].slice(5)) - 1;
+  const hNev = HONAP_NEV[m0];
   return `<div class="card"><div class="row"><h2>Megtakarítási cél – ${hNev}</h2>${badge}</div>
     <div class="rowb" style="justify-content:flex-start;gap:8px;flex-wrap:wrap"><span class="num ${v >= CEL_MIN ? 'pos' : 'neg'}" style="font-size:26px;font-weight:700">${ezer(v, true)} Ft</span><span class="sm muted">várható hó végén · cél: <b class="pos">+100–150 e</b></span></div>
-    <svg class="cx" width="${W}" height="${H + 22}" viewBox="0 0 ${W} ${H + 22}" role="img" aria-label="Halmozott havi kiadás az átlagos hónaphoz képest">
+    <svg class="cx" width="${W}" height="${H + 22}" viewBox="0 0 ${W} ${H + 22}" role="img" aria-label="Halmozott havi kiadás a tavalyi ugyanazon hónaphoz képest">
       ${racs(0, max, W, yf)}<line x1="0" y1="${H}" x2="${W}" y2="${H}" class="ax"/>
       <path d="${utvonal(pAtl)}" class="ln-atl"/>
       ${pVarh.length > 1 ? `<path d="${utvonal(pVarh)}" class="ln-varh"/>` : ''}
       <path d="${utvonal(pAkt)}" class="ln-fo"/>
-      <circle cx="${x(nap).toFixed(1)}" cy="${yf(atl[nap]).toFixed(1)}" r="3.5" class="pt-atl"/><circle cx="${x(nap).toFixed(1)}" cy="${yf(akt[nap]).toFixed(1)}" r="4.5" class="pt-fo"/>
+      <circle cx="${x(nap).toFixed(1)}" cy="${yf(tav[nap]).toFixed(1)}" r="3.5" class="pt-atl"/><circle cx="${x(nap).toFixed(1)}" cy="${yf(akt[nap]).toFixed(1)}" r="4.5" class="pt-fo"/>
       <text x="0" y="${H + 16}">1.</text><text x="${x(10).toFixed(1)}" y="${H + 16}" text-anchor="middle">10.</text><text x="${x(20).toFixed(1)}" y="${H + 16}" text-anchor="middle">20.</text><text x="${W}" y="${H + 16}" text-anchor="end">${utolso}.</text>
     </svg>
-    <div class="legend"><span><i class="lg-fo"></i>${hNev} eddig</span><span><i class="lg-varh"></i>várható</span><span><i class="lg-atl"></i>átlagos hónap (${HO3[h1]}–${HO3[h6]})</span></div>
-    <div style="font-size:13px;line-height:1.45;color:var(--text2)">${datumRovid(maISO())[0].toUpperCase() + datumRovid(maISO()).slice(1, -1)}-ig ${ezer(cel.eddig)} Ft ment el, az átlagos hónapban ilyenkor ${ezer(cel.atlagNapig)} Ft. Várható bevétel: ${ezer(cel.bevAtlag)} Ft (6 havi átlag), várható kiadás: ${ezer(cel.varhatoKiadas)} Ft.</div></div>`;
+    <div class="legend"><span><i class="lg-fo"></i>${hNev} eddig</span><span><i class="lg-varh"></i>várható</span><span><i class="lg-atl"></i>${cel.tavalyCim}</span></div>
+    <div style="font-size:13px;line-height:1.45;color:var(--text2)">${datumRovid(maISO())[0].toUpperCase() + datumRovid(maISO()).slice(1, -1)}-ig ${ezer(cel.eddig)} Ft ment el, tavaly ilyenkor ${ezer(cel.tavalyNapig)} Ft. Várható bevétel: ${ezer(cel.bevTavaly)} Ft (${cel.tavalyCim}), várható kiadás: ${ezer(cel.varhatoKiadas)} Ft.</div></div>`;
 }
 
 /** Összes pénz az elmúlt 12 hónapban: napi érték és 30 napos átlag. */
