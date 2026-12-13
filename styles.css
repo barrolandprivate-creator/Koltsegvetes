@@ -79,6 +79,10 @@ a { color: var(--accent); text-decoration: none; }
 .acctRow b { font-weight: 600; }
 .acctRow[data-szamla] { cursor: pointer; border-radius: 8px; -webkit-tap-highlight-color: transparent; }
 .acctRow[data-szamla]:active { background: var(--sep); }
+.acctRow .acN { flex: 1; min-width: 0; }
+.atvBtn + span { min-width: 7.6em; }
+.atvBtn { flex: none; align-self: center; display: flex; align-items: center; justify-content: center; width: 30px; height: 30px; margin: -4px 8px -4px 8px; border: 0; border-radius: 50%; background: var(--seg); color: var(--accent); -webkit-tap-highlight-color: transparent; }
+.atvBtn:active { background: var(--line2); }
 .field .linkbtn { flex: none; font-size: 18px; padding: 0 2px 0 6px; }
 .txRow { display: flex; justify-content: space-between; align-items: center; gap: 12px; width: 100%; text-align: left; background: none; border: 0; padding: 10px 0 0; border-top: 1px solid var(--sep); color: var(--text); }
 .txRow:first-of-type { border-top: 0; padding-top: 0; }

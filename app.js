@@ -2,7 +2,7 @@
  * Offline-first: minden adat a telefonon (IndexedDB), a Google Sheet szinkron a háttérben fut.
  */
 'use strict';
-const APP_VERZIO = '1.2.2';
+const APP_VERZIO = '1.2.3';
 const LAPOK = ['Szamlak', 'Kategoriak', 'Tetelek', 'Ismetlodo'];
 const ALAP_ARFOLYAM = { HUF: 1, EUR: 369.6, USD: 339.3 };
 const CEL_MIN = 100000, CEL_MAX = 150000;
@@ -49,6 +49,7 @@ const ICON = {
   down: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 10l5 5 5-5"/></svg>',
   up: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 14l5-5 5 5"/></svg>',
   cal: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16v14H4zM4 10h16M8 3v4M16 3v4"/></svg>',
+  atvez: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h15M15 4l4 4-4 4M20 16H5M9 12l-4 4 4 4"/></svg>',
   repeat: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 2l4 4-4 4M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4M21 13v2a3 3 0 0 1-3 3H3"/></svg>'
 };
 
@@ -423,8 +424,8 @@ function nezetAttekintes() {
   });
   const latszik = csop.filter((g) => g.bent).slice(0, 3), rejtett = csop.filter((g) => !latszik.includes(g));
   const csopHtml = (g) => `<div class="grp"><div class="grpH num"><span>${esc(g.nev)}</span><span>${g.sorok.some((s) => s.a.penznem !== 'HUF') ? '≈ ' : ''}${ft(g.ossz)}</span></div>
-    ${g.sorok.map(({ a, e }) => `<div class="acctRow num" data-szamla="${esc(a.id)}" role="button" tabindex="0"><span>${esc(a.nev)}${a.osszesben ? '' : '<br><span class="sm muted">nincs az összesben</span>'}</span>
-      <span style="text-align:right"><b>${penz(e, a.penznem)}</b>${a.penznem !== 'HUF' ? `<br><span class="sm muted">≈ ${ft(e * arfolyam(a.penznem))}</span>` : ''}</span></div>`).join('')}</div>`;
+    ${g.sorok.map(({ a, e }) => `<div class="acctRow num" data-szamla="${esc(a.id)}" role="button" tabindex="0"><span class="acN">${esc(a.nev)}${a.osszesben ? '' : '<br><span class="sm muted">nincs az összesben</span>'}</span>
+      <button class="atvBtn" data-atv="${esc(a.id)}" aria-label="Átvezetés innen: ${esc(a.nev)}">${ICON.atvez}</button><span style="text-align:right"><b>${penz(e, a.penznem)}</b>${a.penznem !== 'HUF' ? `<br><span class="sm muted">≈ ${ft(e * arfolyam(a.penznem))}</span>` : ''}</span></div>`).join('')}</div>`;
   const utolso = c.tetelek.slice(0, 5);
   return `<div class="screen">
     <div class="hdr"><h1>Áttekintés</h1><button class="pill" data-go="#/beallitas" data-statusz aria-label="Szinkron állapota és beállítások"></button></div>
@@ -1042,6 +1043,8 @@ function temaAlkalmaz() {
 document.addEventListener('click', async (e) => {
   const go = e.target.closest('[data-go]');
   if (go) { if (go.dataset.go.startsWith('#/uj')) F = null; if (go.dataset.go.startsWith('#/zseb/')) Z = null; menj(go.dataset.go); return; }
+  const atv = e.target.closest('[data-atv]');
+  if (atv) { F = ujUrlap(null); F.tipus = 'at'; F.szamla = atv.dataset.atv; F.cel = ''; F.kat = ''; F.sugg = ''; menj('#/uj'); return; }
   const szr = e.target.closest('[data-szamla]');
   if (szr) { E = null; menj('#/egyeztet/' + encodeURIComponent(szr.dataset.szamla)); return; }
   const el = e.target.closest('[data-act],[data-tipus],[data-key],[data-kat],[data-nap],[data-itipus],[data-zseb],[data-katp]');
