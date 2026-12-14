@@ -205,3 +205,8 @@ a { color: var(--accent); text-decoration: none; }
 .katBar span { display: block; height: 100%; border-radius: 3px; }
 .katBar .b-neg { background: var(--negsoft); } .katBar .b-pos { background: var(--posband); }
 .katAl { display: flex; flex-direction: column; gap: 4px; padding: 2px 0 2px 12px; font-size: 13px; color: var(--text2); }
+.cx .a-f { fill: var(--accent); } .cx .a-j { fill: var(--accent); fill-opacity: .45; }
+.cx .a-lf { fill: var(--neutral); } .cx .a-lj { fill: var(--neutral); fill-opacity: .4; }
+.lg-af { height: 10px; background: var(--accent); border-radius: 2px; width: 10px !important; }
+.lg-aj { height: 10px; background: var(--accent); opacity: .45; border-radius: 2px; width: 10px !important; }
+.lg-al { height: 10px; background: var(--neutral); border-radius: 2px; width: 10px !important; }
