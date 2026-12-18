@@ -2,7 +2,7 @@
  * Offline-first: minden adat a telefonon (IndexedDB), a Google Sheet szinkron a háttérben fut.
  */
 'use strict';
-const APP_VERZIO = '1.3.0';
+const APP_VERZIO = '1.4.0';
 const LAPOK = ['Szamlak', 'Kategoriak', 'Tetelek', 'Ismetlodo'];
 const ALAP_ARFOLYAM = { HUF: 1, EUR: 369.6, USD: 339.3 };
 const CEL_MIN = 100000, CEL_MAX = 150000;
@@ -42,6 +42,7 @@ function rovidKat(nev) { return nev.replace(/^Gyerekek - /, ''); }
 function toast(msg) { const t = document.createElement('div'); t.className = 'toast'; t.textContent = msg; document.body.appendChild(t); setTimeout(() => t.remove(), 2200); }
 const ICON = {
   home: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/></svg>',
+  minus: '<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14"/></svg>',
   plus: '<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>',
   chart: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>',
   gear: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>',
@@ -175,7 +176,7 @@ async function szinkron(teljes) {
       }
       const arf = {};
       if (v.arfolyam) Object.entries(v.arfolyam).forEach(([k, x]) => { if (x) arf[k] = x; });
-      await metaMent({ since: v.ido, utolsoSzinkron: Date.now(), arfolyam: Object.assign({}, S.meta.arfolyam, arf) });
+      await metaMent(Object.assign({ since: v.ido, utolsoSzinkron: Date.now(), arfolyam: Object.assign({}, S.meta.arfolyam, arf) }, v.inflacio && typeof v.inflacio.atlag === 'number' ? { inflacio: v.inflacio } : {}));
       S.szinkronAllapot = 'idle'; S.szinkronHiba = '';
       if (valtozott) { S.cache = null; javaslatTerkep = null; if (!aktivSzerkesztes()) render(); }
     }
@@ -278,7 +279,8 @@ function trend() {
   if (!n || n.sor.length < 400) return null;
   const sor = n.sor;
   const atlag = (a, b) => sor.slice(a, b).reduce((x, y) => x + y, 0) / (b - a);
-  return atlag(sor.length - 30, sor.length) - atlag(sor.length - 395, sor.length - 365);
+  const most = atlag(sor.length - 30, sor.length), egyEve = atlag(sor.length - 395, sor.length - 365);
+  return { kul: most - egyEve, szaz: egyEve ? ((most - egyEve) / Math.abs(egyEve)) * 100 : 0 };
 }
 
 function honapKulcs(eltol = 0) { const d = new Date(); const x = new Date(d.getFullYear(), d.getMonth() + eltol, 1); return `${x.getFullYear()}-${pad(x.getMonth() + 1)}`; }
@@ -372,6 +374,7 @@ function render() {
   if (ugyanaz) app.querySelectorAll('.screen,.entryMid').forEach((el, i) => { if (gorg[i]) el.scrollTop = gorg[i]; });
   const sor = app.querySelector('.chipsScroll'), akt = sor && sor.querySelector('.chip.on');
   if (akt) sor.scrollLeft = Math.max(0, akt.offsetLeft - sor.offsetLeft - 40);
+  if (UI.atmenet) { const sc = app.querySelector('.screen'); if (sc) sc.classList.add('csuszik-' + UI.atmenet); UI.atmenet = ''; }
   UI.utvonal = h;
   frissitStatusz();
 }
@@ -379,7 +382,7 @@ function render() {
 function tabbar(akt) {
   return `<nav class="tabbar">
     <button class="tab ${akt === 'att' ? 'on' : ''}" data-go="#/">${ICON.home}<span>Áttekintés</span></button>
-    <button class="fab" data-go="#/uj" aria-label="Új tétel">${ICON.plus}</button>
+    <div class="fabs"><button class="fab ki" data-uj="ki" aria-label="Új kiadás">${ICON.minus}</button><button class="fab be" data-uj="be" aria-label="Új bevétel">${ICON.plus}</button></div>
     <button class="tab ${akt === 'rip' ? 'on' : ''}" data-go="#/riportok">${ICON.chart}<span>Riportok</span></button>
   </nav>`;
 }
@@ -430,7 +433,8 @@ function nezetAttekintes() {
   return `<div class="screen">
     <div class="hdr"><h1>Áttekintés</h1><button class="pill" data-go="#/beallitas" data-statusz aria-label="Szinkron állapota és beállítások"></button></div>
     <div class="card" style="gap:4px"><div class="lbl">Összes pénz</div><div class="big num">${ft(c.osszes)}</div>
-      ${tr !== null ? `<div class="sm ${tr >= 0 ? 'pos' : 'neg'}" style="font-size:13px;font-weight:500">${tr >= 0 ? '↑' : '↓'} ${ezer(tr, true)} Ft egy év alatt (30 napos átlag)</div>` : ''}</div>
+      ${tr !== null ? `<div class="sm ${tr.kul >= 0 ? 'pos' : 'neg'}" style="font-size:13px;font-weight:500">${tr.kul >= 0 ? '↑' : '↓'} ${ezer(tr.kul, true)} Ft (${tr.kul >= 0 ? '+' : '−'}${String(Math.abs(tr.szaz).toFixed(1)).replace('.', ',')}%) egy év alatt (30 napos átlag)</div>` : ''}
+      ${tr !== null && inflacio() ? `<div class="sm muted" style="font-size:13px">Infláció: ${inflSzoveg(inflacio())} (${inflCimke(inflacio())})</div>` : ''}</div>
     <div class="card"><div class="rowb"><h2>Kiadások – elmúlt 7 nap</h2><span class="num neg" style="font-size:13px;font-weight:600">${ft(-het)}</span></div>
       <div class="bars" role="img" aria-label="Napi kiadások az elmúlt 7 napban"><div class="base"></div>${oszlopok}</div></div>
     <div class="card"><div class="rowb"><h2>${HONAP_NEV[hm - 1][0].toUpperCase() + HONAP_NEV[hm - 1].slice(1)} ${hy}</h2><span class="sm muted">Ft</span></div>
@@ -647,64 +651,97 @@ function riportKategoriak() {
     <div class="sm muted">Koppints egy kategóriára a bontásért. ${ido === 'ev' ? `Az előző 12 teljes hónap (${HO3[Number(honapok[11].slice(5)) - 1]}–${HO3[Number(honapok[0].slice(5)) - 1]}) havi átlaga. ` : ''}A rejtett tételek a „Rejtettekkel” kapcsoló szerint számítanak.</div></div>`;
 }
 
-/** Anita bevételei: fizetés (a Fizetés kategória, ha nem Roli zsebébe érkezett) és jatt (a Jatt kategória minden tétele), az elmúlt 12 hónap a tavalyival. */
-function riportAnita(W) {
-  const c = szamit();
-  const katId = (nev) => { const k = [...S.Kategoriak.values()].find((x) => elo(x) && x.tipus === 'be' && x.nev === nev && x.szulo); return k ? k.id : null; };
-  const fizId = katId('Fizetés'), jattId = katId('Jatt');
-  if (!fizId && !jattId) return '';
-  const adat = {}, ma = new Date(), nap = ma.getDate(), lyMost = honapKulcs(-12), lyNapig = { f: 0, j: 0 };
+/** Infláció (KSH) a szinkron válaszából: { ev, atlag, utolsoHo, utolso, honapok }. */
+function inflacio() { const i = S.meta.inflacio; return i && typeof i.atlag === 'number' ? i : null; }
+function inflSzoveg(i) { return `${String(i.atlag.toFixed(1)).replace('.', ',')}%`; }
+function inflCimke(i) { return `${i.ev}. ${i.honapok > 1 ? `jan–${HO3[i.honapok - 1]}` : 'jan'} átlag, KSH`; }
+
+/** Fizetés-riport közös része: naptári év havonta a tavalyival, időarányos (YTD) összevetés.
+ *  sorok: tétel → { f: fizetés, j: jatt } vagy null; opciók: cim, jatt (van-e jatt), tablazat. */
+function riportFizetes(W, { cim, valogat, jattal, tablazat, aria }) {
+  const c = szamit(), ma = new Date(), ev = ma.getFullYear(), nap = ma.getDate(), ho = ma.getMonth() + 1;
+  const mmnn = maISO().slice(5), adat = {};
+  let ytd = 0, lytd = 0;
   c.tetelek.forEach((t) => {
     if (t.tipus !== 'be') return;
-    const fiz = t.kategoria === fizId && (S.Szamlak.get(t.szamla) || {}).csoport !== 'Roli', jatt = t.kategoria === jattId;
-    if (!fiz && !jatt) return;
+    const v = valogat(t);
+    if (!v) return;
+    const y = Number(t.datum.slice(0, 4));
+    if (y !== ev && y !== ev - 1) return;
     const m = t.datum.slice(0, 7), h = tetelHuf(t);
-    adat[m] = adat[m] || { f: 0, j: 0 };
-    adat[m][fiz ? 'f' : 'j'] += h;
-    if (m === lyMost && Number(t.datum.slice(8, 10)) <= nap) lyNapig[fiz ? 'f' : 'j'] += h;
+    adat[m] = adat[m] || { f: 0, j: 0, fN: 0, jN: 0 };
+    adat[m][v] += h;
+    if (t.datum.slice(5, 10) <= mmnn) { adat[m][v + 'N'] += h; if (y === ev) ytd += h; else lytd += h; }
   });
   const honapok = [];
-  for (let i = 11; i >= 0; i--) {
-    const m = honapKulcs(-i), ly = honapKulcs(-i - 12), a = adat[m] || { f: 0, j: 0 }, b = i === 0 ? lyNapig : (adat[ly] || { f: 0, j: 0 });
-    honapok.push({ m, f: a.f, j: a.j, lf: b.f, lj: b.j, folyamatban: i === 0 });
+  for (let m = 1; m <= 12; m++) {
+    const k = `${ev}-${pad(m)}`, lk = `${ev - 1}-${pad(m)}`, a = adat[k] || { f: 0, j: 0 }, b = adat[lk] || { f: 0, j: 0, fN: 0, jN: 0 };
+    const folyamatban = m === ho, jovo = m > ho;
+    honapok.push({ m, f: jovo ? 0 : a.f, j: jovo ? 0 : a.j, lf: folyamatban ? b.fN : b.f, lj: folyamatban ? b.jN : b.j, lfTeljes: b.f, ljTeljes: b.j, folyamatban, jovo });
   }
-  // grafikon: hónaponként tavalyi és idei oszlop, fizetés + jatt egymásra rakva
-  const H = 150, max = Math.max(1, ...honapok.map((h) => Math.max(h.f + h.j, h.lf + h.lj))) * 1.08;
-  const yf = (v) => H - (v / max) * (H - 6), slot = W / honapok.length, bw = Math.min(12, (slot - 6) / 2);
+  // grafikon: hónaponként tavalyi és idei oszlop (a jövőbeli hónapoknál a teljes tavalyi)
+  const H = 150, max = Math.max(1, ...honapok.map((h) => Math.max(h.f + h.j, h.lfTeljes + h.ljTeljes))) * 1.08;
+  const yf = (v) => H - (v / max) * (H - 6), slot = W / 12, bw = Math.min(12, (slot - 6) / 2);
   const oszlop = (x, f, j, cf, cj, op) => {
+    if (f + j <= 0) return '';
     const yF = yf(f), yJ = yf(f + j);
     return `<rect x="${x.toFixed(1)}" y="${yF.toFixed(1)}" width="${bw.toFixed(1)}" height="${(H - yF).toFixed(1)}" class="${cf}" ${op}/>` +
       (j > 0 ? `<rect x="${x.toFixed(1)}" y="${yJ.toFixed(1)}" width="${bw.toFixed(1)}" height="${(yF - yJ).toFixed(1)}" class="${cj}" ${op}/>` : '');
   };
   const oszlopok = honapok.map((h, i) => {
-    const cx = slot * i + slot / 2, op = h.folyamatban ? 'opacity="0.6"' : '';
-    return oszlop(cx - bw - 1, h.lf, h.lj, 'a-lf', 'a-lj', '') + oszlop(cx + 1, h.f, h.j, 'a-f', 'a-j', op) +
-      `<text x="${cx.toFixed(1)}" y="${H + 14}" text-anchor="middle">${HO3[Number(h.m.slice(5)) - 1].slice(0, 3)}</text>`;
+    const cx = slot * i + slot / 2;
+    return oszlop(cx - bw - 1, h.lfTeljes, h.ljTeljes, 'a-lf', 'a-lj', '') + oszlop(cx + 1, h.f, h.j, 'a-f', 'a-j', h.folyamatban ? 'opacity="0.6"' : '') +
+      `<text x="${cx.toFixed(1)}" y="${H + 14}" text-anchor="middle">${HO3[i].slice(0, 3)}</text>`;
   }).join('');
   const st = lepes(max, 3);
-  let racsV = '';
-  for (let v = st; v < max; v += st) racsV += `<line x1="0" y1="${yf(v).toFixed(1)}" x2="${W}" y2="${yf(v).toFixed(1)}" class="gl"/>`;
-  let feliratV = '';
-  for (let v = st; v < max; v += st) feliratV += `<text x="0" y="${(yf(v) - 3).toFixed(1)}">${rovidOsszeg(v)}</text>`;
-  // táblázat
-  let sf = 0, sj = 0, slf = 0, slj = 0;
-  const sorok = honapok.map((h) => {
-    sf += h.f; sj += h.j; slf += h.lf; slj += h.lj;
-    const e = h.f + h.j, l = h.lf + h.lj, [y, mm] = h.m.split('-').map(Number);
-    return `<tr><th scope="row" style="font-weight:500">${y !== ma.getFullYear() ? String(y).slice(2) + '. ' : ''}${HONAP[mm - 1]}${h.folyamatban ? '*' : ''}</th>
-      <td>${szam(h.f)}</td><td>${szam(h.j)}</td><td class="${e >= l ? 'pos' : 'neg'}" style="font-weight:600">${szam(e)}</td><td class="muted">${szam(l)}</td></tr>`;
-  }).join('');
-  const ossz = sf + sj, lossz = slf + slj, kul = ossz - lossz;
-  return `<div class="card"><h2>Anita bevételei</h2>
-    <div class="rowb num" style="font-size:14px;flex-wrap:wrap;gap:4px 10px"><span>12 hónap: <b>${ezer(ossz)} Ft</b></span><span class="muted">tavaly: ${ezer(lossz)} Ft</span><b class="${kul >= 0 ? 'pos' : 'neg'}">${ezer(kul, true)} Ft${lossz ? ` (${kul >= 0 ? '+' : '−'}${Math.abs(Math.round((kul / lossz) * 100))}%)` : ''}</b></div>
-    <svg class="cx" width="${W}" height="${H + 20}" viewBox="0 0 ${W} ${H + 20}" role="img" aria-label="Anita havi fizetése és jattja az elmúlt 12 hónapban, a tavalyi ugyanazon hónapokkal">
-      ${racsV}<line x1="0" y1="${H}" x2="${W}" y2="${H}" class="ax"/>${oszlopok}${feliratV}</svg>
-    <div class="legend"><span><i class="lg-af"></i>fizetés</span><span><i class="lg-aj"></i>jatt</span><span><i class="lg-al"></i>tavaly (bal oldali oszlop)</span></div>
-    <div class="tblWrap"><table class="tbl num"><thead><tr><th scope="col" style="width:20%">Hónap</th><th scope="col" style="width:20%">Fizetés</th><th scope="col" style="width:20%">Jatt</th><th scope="col" style="width:20%">Együtt</th><th scope="col" style="width:20%">Tavaly</th></tr></thead>
+  let racsV = '', feliratV = '';
+  for (let v = st; v < max; v += st) { racsV += `<line x1="0" y1="${yf(v).toFixed(1)}" x2="${W}" y2="${yf(v).toFixed(1)}" class="gl"/>`; feliratV += `<text x="0" y="${(yf(v) - 3).toFixed(1)}">${rovidOsszeg(v)}</text>`; }
+  // időarányos összevetés és infláció
+  const kul = ytd - lytd, szaz = lytd ? (kul / lytd) * 100 : null, infl = inflacio();
+  const pct = (x) => { const r = Math.round(x * 10) / 10; return `${r > 0 ? '+' : r < 0 ? '−' : ''}${String(Math.abs(r).toFixed(1)).replace('.', ',')}%`; };
+  const real = szaz !== null && infl ? ((1 + szaz / 100) / (1 + infl.atlag / 100) - 1) * 100 : null;
+  const fej = `<div class="ytd">
+      <div class="rowb num"><span class="muted">Idén jan. 1–${datumRovid(maISO())}</span><b>${ezer(ytd)} Ft</b></div>
+      <div class="rowb num"><span class="muted">Tavaly ugyaneddig</span><span>${ezer(lytd)} Ft</span></div>
+      <div class="rowb num" style="font-size:20px;font-weight:700"><span style="font-size:15px;font-weight:600">Változás</span><span class="${kul >= 0 ? 'pos' : 'neg'}">${szaz !== null ? pct(szaz) : '–'} <span style="font-size:14px;font-weight:600">(${ezer(kul, true)} Ft)</span></span></div>
+      ${infl ? `<div class="rowb num"><span class="muted">Infláció (${inflCimke(infl)})</span><span>${inflSzoveg(infl)}</span></div>` : ''}
+      ${real !== null ? `<div class="rowb num"><span class="muted">Valódi (inflációval csökkentett) változás</span><b class="${Math.round(real * 10) / 10 >= 0 ? 'pos' : 'neg'}">${pct(real)}</b></div>` : ''}
+    </div>`;
+  let tabla = '';
+  if (tablazat) {
+    let sf = 0, sj = 0, slf = 0, slj = 0;
+    const sorok = honapok.filter((h) => !h.jovo).map((h) => {
+      sf += h.f; sj += h.j; slf += h.lf; slj += h.lj;
+      const e = h.f + h.j, l = h.lf + h.lj;
+      return `<tr><th scope="row" style="font-weight:500">${HONAP[h.m - 1]}${h.folyamatban ? '*' : ''}</th><td>${szam(h.f)}</td><td>${szam(h.j)}</td><td class="${e >= l ? 'pos' : 'neg'}" style="font-weight:600">${szam(e)}</td><td class="muted">${szam(l)}</td></tr>`;
+    }).join('');
+    tabla = `<div class="tblWrap"><table class="tbl num"><thead><tr><th scope="col" style="width:20%">Hónap</th><th scope="col" style="width:20%">Fizetés</th><th scope="col" style="width:20%">Jatt</th><th scope="col" style="width:20%">Együtt</th><th scope="col" style="width:20%">Tavaly</th></tr></thead>
       <tbody>${sorok}</tbody>
-      <tfoot><tr><td>Össz.</td><td>${ezer(sf)}</td><td>${ezer(sj)}</td><td class="${ossz >= lossz ? 'pos' : 'neg'}">${ezer(ossz)}</td><td class="muted">${ezer(lossz)}</td></tr>
-      <tr class="ly"><td>Tavaly</td><td>${ezer(slf)}</td><td>${ezer(slj)}</td><td>${ezer(lossz)}</td><td></td></tr></tfoot></table></div>
-    <div class="sm muted">Az „Együtt” zöld, ha több, mint tavaly ugyanebben a hónapban, piros, ha kevesebb. * A folyamatban lévő hónapot tavaly 1–${nap}-ig mérjük, hogy összevethető legyen. Az összesítő sor ezer forintban. Fizetés: a Fizetés kategória, ami nem Roli zsebébe érkezett; jatt: a Jatt kategória minden tétele.</div></div>`;
+      <tfoot><tr><td>Össz.</td><td>${ezer(sf)}</td><td>${ezer(sj)}</td><td class="${sf + sj >= slf + slj ? 'pos' : 'neg'}">${ezer(sf + sj)}</td><td class="muted">${ezer(slf + slj)}</td></tr>
+      <tr class="ly"><td>Tavaly</td><td>${ezer(slf)}</td><td>${ezer(slj)}</td><td>${ezer(slf + slj)}</td><td></td></tr></tfoot></table></div>`;
+  }
+  return `<div class="card"><h2>${cim}</h2>${fej}
+    <svg class="cx" width="${W}" height="${H + 20}" viewBox="0 0 ${W} ${H + 20}" role="img" aria-label="${aria}">
+      ${racsV}<line x1="0" y1="${H}" x2="${W}" y2="${H}" class="ax"/>${oszlopok}${feliratV}</svg>
+    <div class="legend">${jattal ? '<span><i class="lg-af"></i>fizetés</span><span><i class="lg-aj"></i>jatt</span>' : `<span><i class="lg-af"></i>${ev}</span>`}<span><i class="lg-al"></i>${ev - 1} (bal oldali oszlop)</span></div>
+    ${tabla}
+    <div class="sm muted">${tablazat ? 'Az „Együtt” zöld, ha több, mint tavaly ugyanebben a hónapban, piros, ha kevesebb. ' : ''}Időarányos összevetés: idén és tavaly is január 1-jétől ${datumRovid(maISO())}-ig. A folyamatban lévő hónap halványabb${tablazat ? ', a táblázatban tavaly ugyanazon napjáig mérve' : ''}.</div></div>`;
+}
+
+function katIdNev(nev) { const k = [...S.Kategoriak.values()].find((x) => elo(x) && x.tipus === 'be' && x.nev === nev && x.szulo); return k ? k.id : null; }
+/** Roli fizetése: a Fizetés kategória Roli csoportú zsebbe érkezett tételei (bónusszal, célprémiummal). */
+function riportRoli(W) {
+  const fizId = katIdNev('Fizetés');
+  if (!fizId) return '';
+  return riportFizetes(W, { cim: 'Roli fizetése', jattal: false, tablazat: false, aria: 'Roli havi fizetése idén és tavaly',
+    valogat: (t) => (t.kategoria === fizId && (S.Szamlak.get(t.szamla) || {}).csoport === 'Roli' ? 'f' : null) });
+}
+/** Anita bevételei: fizetés (a Fizetés kategória, ha nem Roli zsebébe érkezett) és jatt (a Jatt kategória minden tétele). */
+function riportAnita(W) {
+  const fizId = katIdNev('Fizetés'), jattId = katIdNev('Jatt');
+  if (!fizId && !jattId) return '';
+  return riportFizetes(W, { cim: 'Anita bevételei', jattal: true, tablazat: true, aria: 'Anita havi fizetése és jattja idén és tavaly',
+    valogat: (t) => (t.kategoria === jattId ? 'j' : t.kategoria === fizId && (S.Szamlak.get(t.szamla) || {}).csoport !== 'Roli' ? 'f' : null) });
 }
 
 function nezetRiportok() {
@@ -737,6 +774,7 @@ function nezetRiportok() {
       <tbody>${sorok.join('')}</tbody>
       <tfoot><tr><td>Össz.</td><td class="pos">${szam(tb)}</td><td class="neg">${szam(tk)}</td><td class="${tb - tk >= 0 ? 'pos' : 'neg'}">${szam(tb - tk, true)}</td></tr></tfoot></table></div>
       <div class="sm muted">* folyamatban lévő hónap. „Tavaly 1–${nap}.”: tavaly ugyanebben a hónapban a ${nap}. napig, hogy a folyamatban lévő hónap összevethető legyen.</div></div>
+    ${riportRoli(W)}
     ${riportAnita(W)}
     ${riportKategoriak()}
   </div>${tabbar('rip')}`;
@@ -764,8 +802,8 @@ const szamOlv = (s) => { const n = parseFloat(String(s || '').replace(/\s/g, '')
 function nezetRogzites(id) {
   if (!F || F.id !== (id || F.id) || (id === null && F.mod === 'szerk') || F.fresh) { F = ujUrlap(id); }
   return `<div class="entry">
-    <div class="navbar"><button class="linkbtn l" data-act="megse">Mégse</button><span class="ttl">${F.mod === 'szerk' ? 'Tétel szerkesztése' : 'Új tétel'}</span><span class="r sm muted" id="fDatumCim">${esc(datumCim())}</span></div>
-    <div class="seg">${[['ki', 'Kiadás'], ['be', 'Bevétel'], ['at', 'Átvezetés']].map(([k, l]) => `<button data-tipus="${k}" class="${F.tipus === k ? 'on' : ''}">${l}</button>`).join('')}</div>
+    <div class="navbar"><button class="linkbtn l" data-act="megse">Mégse</button><span class="ttl">${F.mod === 'szerk' ? 'Tétel szerkesztése' : ({ ki: 'Új kiadás', be: 'Új bevétel', at: 'Új átvezetés' })[F.tipus]}</span><span class="r sm muted" id="fDatumCim">${esc(datumCim())}</span></div>
+    ${F.mod === 'szerk' ? `<div class="seg">${[['ki', 'Kiadás'], ['be', 'Bevétel'], ['at', 'Átvezetés']].map(([k, l]) => `<button data-tipus="${k}" class="${F.tipus === k ? 'on' : ''}">${l}</button>`).join('')}</div>` : ''}
     <div><div id="fOsszeg" class="amount num"></div><div id="fAl" class="sub num"></div></div>
     <div class="entryMid">
       <div id="fSzamlaSor"></div>
@@ -1104,6 +1142,8 @@ function temaAlkalmaz() {
 document.addEventListener('click', async (e) => {
   const go = e.target.closest('[data-go]');
   if (go) { if (go.dataset.go.startsWith('#/uj')) F = null; if (go.dataset.go.startsWith('#/zseb/')) Z = null; menj(go.dataset.go); return; }
+  const uj = e.target.closest('[data-uj]');
+  if (uj) { const tp = uj.dataset.uj; F = ujUrlap(null); F.tipus = tp; F.kat = topKategoriak(tp, 1)[0] || ''; F.sugg = ''; menj('#/uj'); return; }
   const atv = e.target.closest('[data-atv]');
   if (atv) { F = ujUrlap(null); F.tipus = 'at'; F.szamla = atv.dataset.atv; F.cel = ''; F.kat = ''; F.sugg = ''; menj('#/uj'); return; }
   const szr = e.target.closest('[data-szamla]');
@@ -1210,6 +1250,26 @@ document.addEventListener('change', async (e) => {
 });
 
 // ------------------------------------------------------------------ indulás
+// ------------------------------------------------------------------ húzás: Áttekintés ⇄ Riportok
+let huzas = null;
+function vizszintesenGorget(el) {
+  for (; el && el !== document.body; el = el.parentElement) if (el.scrollWidth > el.clientWidth + 2 && getComputedStyle(el).overflowX !== 'hidden' && getComputedStyle(el).overflowX !== 'visible') return true;
+  return false;
+}
+document.addEventListener('touchstart', (e) => {
+  const h = location.hash || '#/';
+  huzas = (h === '#/' || h === '#/riportok') && e.touches.length === 1 && !vizszintesenGorget(e.target)
+    ? { x: e.touches[0].clientX, y: e.touches[0].clientY, t: Date.now(), h } : null;
+}, { passive: true });
+document.addEventListener('touchend', (e) => {
+  if (!huzas) return;
+  const d = e.changedTouches[0], dx = d.clientX - huzas.x, dy = d.clientY - huzas.y, h = huzas.h;
+  huzas = null;
+  if (Math.abs(dx) < 70 || Math.abs(dx) < Math.abs(dy) * 1.8) return;
+  if (h === '#/' && dx < 0) { UI.atmenet = 'balra'; menj('#/riportok'); }
+  else if (h === '#/riportok' && dx > 0) { UI.atmenet = 'jobbra'; menj('#/'); }
+}, { passive: true });
+
 let frissitesVar = false;   // új verzió érkezett szerkesztés közben: a következő képernyőváltáskor tölt újra
 window.addEventListener('hashchange', () => { if (frissitesVar && !aktivSzerkesztes()) { location.reload(); return; } render(); });
 function frissitesKeres() { if ('serviceWorker' in navigator) navigator.serviceWorker.getRegistration().then((r) => r && r.update()).catch(() => {}); }

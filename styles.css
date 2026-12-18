@@ -210,3 +210,14 @@ a { color: var(--accent); text-decoration: none; }
 .lg-af { height: 10px; background: var(--accent); border-radius: 2px; width: 10px !important; }
 .lg-aj { height: 10px; background: var(--accent); opacity: .45; border-radius: 2px; width: 10px !important; }
 .lg-al { height: 10px; background: var(--neutral); border-radius: 2px; width: 10px !important; }
+
+/* v1.4: mínusz és plusz gomb, húzás, fizetés-riport */
+.fabs { justify-self: center; display: flex; gap: 14px; }
+.fabs .fab { width: 54px; height: 54px; }
+.fab.ki { background: var(--neg); box-shadow: 0 4px 12px rgba(215,0,21,0.25); }
+.fab.be { background: var(--pos); box-shadow: 0 4px 12px rgba(36,138,61,0.25); }
+@keyframes csuszBalra { from { transform: translateX(40px); opacity: .3; } to { transform: none; opacity: 1; } }
+@keyframes csuszJobbra { from { transform: translateX(-40px); opacity: .3; } to { transform: none; opacity: 1; } }
+.screen.csuszik-balra { animation: csuszBalra .2s ease-out; }
+.screen.csuszik-jobbra { animation: csuszJobbra .2s ease-out; }
+.ytd { display: flex; flex-direction: column; gap: 6px; font-size: 14px; }
